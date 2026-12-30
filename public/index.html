@@ -39,7 +39,10 @@ table{width:100%;border-collapse:collapse}td,th{padding:9px;border-bottom:1px so
 #consent label{display:flex;gap:10px;align-items:center;margin:8px 0}#consent input{width:auto;margin:0}
 footer a{color:var(--champagne);margin:0 8px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.skel{background:var(--champagne-light)}}
+.btn.loading{cursor:wait;opacity:.85;display:flex;align-items:center;justify-content:center;gap:10px}.btn:disabled{cursor:wait}.spinner{width:18px;height:18px;flex:none;border-radius:50%;border:3px solid #e9d2a066;border-top-color:var(--champagne);animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
 .pw-wrap{position:relative}.pw-wrap input{padding-right:52px}.eye-btn{position:absolute;right:6px;top:50%;transform:translateY(-58%);width:40px;height:36px;border:0;background:transparent;cursor:pointer;font-size:20px;line-height:1;border-radius:8px;color:var(--burnt-amber);touch-action:none;-webkit-user-select:none;user-select:none}.eye-btn:active{background:var(--champagne-light)}
+button:not(.eye-btn),.btn{transition:transform .08s ease,box-shadow .08s ease,background .15s ease}button:not(.eye-btn):active:not(:disabled),.btn:active{transform:scale(.97) translateY(1px);box-shadow:inset 0 2px 6px #2e1a1240}
+@media(prefers-reduced-motion:reduce){button:not(.eye-btn):active:not(:disabled),.btn:active{transform:none;box-shadow:none}}
 @media(max-width:600px){.hero img{width:150px;height:150px}table{font-size:13px}}</style></head><body>
 <header><b>S.S.S. Inter College</b><nav aria-label="Main" style="margin:0"><a href="/" style="color:var(--champagne)">Home</a> <a href="/login" style="color:var(--champagne)">Login</a> <a href="/contact" style="color:var(--champagne)">Contact</a></nav><span>Daha (Baghpat)</span></header>
 <nav class="breadcrumb" aria-label="Breadcrumb"><ol id="crumbs"><li><a href="/">Home</a></li></ol></nav>
@@ -68,14 +71,14 @@ Office Hours: Monday–Saturday, 9 AM – 2 PM</div>
 <input id="ctWeb" tabindex="-1" autocomplete="off" style="display:none" aria-hidden="true">
 <button class="btn" onclick="sendContact()">Send Message</button>
 <p id="ctMail"></p></div></section>
-<section id="loginBox"><div class="panel" style="max-width:420px;margin:auto"><h2>Login</h2><label>Username</label><input id="username" autocomplete="username"><label>Password</label><div class="pw-wrap"><input id="password" type="password" autocomplete="current-password"><button type="button" class="eye-btn" data-target="password" aria-label="Hold to show password" title="Hold to show password">👁️</button></div><button class="btn" style="width:100%" onclick="login()">Login</button><p class="err" id="loginErr"></p></div></section>
+<section id="loginBox"><div class="panel" style="max-width:420px;margin:auto"><h2>Login</h2><label>Username</label><input id="username" autocomplete="username"><label>Password</label><div class="pw-wrap"><input id="password" type="password" autocomplete="current-password"><button type="button" class="eye-btn" data-target="password" aria-label="Hold to show password" title="Hold to show password">👁️</button></div><button class="btn" id="loginBtn" style="width:100%" onclick="login()">Login</button><p class="err" id="loginErr"></p></div></section>
 
 <section id="changeBox" style="display:none;max-width:1050px;margin:24px auto;padding:0 16px"><div class="panel" style="max-width:420px;margin:auto"><h2>Change Password</h2>
 <p>First login hai — dashboard se pehle apna naya password set karo. Temporary password dobara use nahi hoga.</p>
 <label>Temporary Password</label><div class="pw-wrap"><input id="cpCurrent" type="password" autocomplete="current-password"><button type="button" class="eye-btn" data-target="cpCurrent" aria-label="Hold to show password" title="Hold to show password">👁️</button></div>
 <label>New Password (min 8, letters + numbers)</label><div class="pw-wrap"><input id="cpNew" type="password" autocomplete="new-password"><button type="button" class="eye-btn" data-target="cpNew" aria-label="Hold to show password" title="Hold to show password">👁️</button></div>
 <label>Confirm New Password</label><div class="pw-wrap"><input id="cpConfirm" type="password" autocomplete="new-password"><button type="button" class="eye-btn" data-target="cpConfirm" aria-label="Hold to show password" title="Hold to show password">👁️</button></div>
-<button class="btn" style="width:100%" onclick="changePassword()">Set New Password</button>
+<button class="btn" id="changePwBtn" style="width:100%" onclick="changePassword()">Set New Password</button>
 <p class="err" id="cpErr"></p><button class="btn light" onclick="logout()">Logout</button></div></section>
 <section id="app"><div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><div><h2 id="welcome"></h2><span id="role"></span></div><button class="btn light" onclick="logout()">Logout</button></div>
 <nav id="nav"></nav><div id="view"></div></div></section>
@@ -125,10 +128,20 @@ async function sendContact(){try{const d=await api('/api/contact',{method:'POST'
 function downloadApp(){track('download_click');$('dlMsg').innerHTML='App APK coming soon. Abhi website se login karke use karo — phone me browser menu se <b>Add to Home Screen</b> bhi kar sakte ho.'}
 function showLogin(){track('login_click');setMeta('login');$('landing').style.display='none';$('contactBox').style.display='none';$('changeBox').style.display='none';$('loginBox').style.display='block';scrollTo(0,0)}
 async function api(url,opt={}){opt.headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(opt.headers||{})};if(opt.body)opt.body=JSON.stringify(opt.body);const r=await fetch(url,opt);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error');return d}
-async function login(){try{const d=await api('/api/login',{method:'POST',body:{username:$('username').value,password:$('password').value}});me=d.user;csrf=d.csrf;track('login_success');toast('Welcome, '+me.name);start()}catch(e){$('loginErr').textContent=e.message;toast(e.message,'error')}}
+function setBtnLoading(id,loading,label){const b=$(id);if(!b)return false;
+ if(loading){if(b.disabled)return false;b.dataset.label=b.innerHTML;b.disabled=true;b.classList.add('loading');b.setAttribute('aria-busy','true');
+  b.innerHTML='<span class="spinner" aria-hidden="true"></span><span>'+label+'</span>';return true}
+ b.disabled=false;b.classList.remove('loading');b.removeAttribute('aria-busy');if(b.dataset.label)b.innerHTML=b.dataset.label;return true}
+async function login(){if(!setBtnLoading('loginBtn',true,'Logging in...'))return;$('loginErr').textContent='';
+ try{const d=await api('/api/login',{method:'POST',body:{username:$('username').value,password:$('password').value}});me=d.user;csrf=d.csrf;track('login_success');toast('Welcome, '+me.name);await start()}
+ catch(e){$('loginErr').textContent=e.message;toast(e.message,'error')}
+ finally{setBtnLoading('loginBtn',false)}}
 async function logout(){await api('/api/logout',{method:'POST'});location.reload()}
-async function changePassword(){try{const d=await api('/api/change-password',{method:'POST',body:{current_password:$('cpCurrent').value,new_password:$('cpNew').value,confirm_password:$('cpConfirm').value}});
- if(d.csrf)csrf=d.csrf;me.must_change_password=false;toast('Password changed. Welcome!');start()}catch(e){$('cpErr').textContent=e.message;toast(e.message,'error')}}
+async function changePassword(){if(!setBtnLoading('changePwBtn',true,'Changing password...'))return;$('cpErr').textContent='';
+ try{const d=await api('/api/change-password',{method:'POST',body:{current_password:$('cpCurrent').value,new_password:$('cpNew').value,confirm_password:$('cpConfirm').value}});
+ if(d.csrf)csrf=d.csrf;me.must_change_password=false;toast('Password changed. Welcome!');await start()}
+ catch(e){$('cpErr').textContent=e.message;toast(e.message,'error')}
+ finally{setBtnLoading('changePwBtn',false)}}
 async function start(){$('landing').style.display='none';$('contactBox').style.display='none';$('loginBox').style.display='none';
  if(me.must_change_password){$('app').style.display='none';$('changeBox').style.display='block';scrollTo(0,0);return}
  $('changeBox').style.display='none';$('app').style.display='block';$('welcome').textContent='Welcome, '+me.name;$('role').textContent='Role: '+me.role;
