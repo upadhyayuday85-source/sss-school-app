@@ -64,13 +64,23 @@ table{width:100%;border-collapse:collapse}td,th{padding:var(--s2) var(--s3);bord
 #consent label{display:flex;gap:10px;align-items:center;margin:8px 0}#consent input{width:auto;margin:0}
 footer a{color:var(--champagne);margin:0 var(--s2) 0 0}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.skel{background:var(--champagne-light)}}
-.btn.loading{cursor:wait;opacity:.85;display:flex;align-items:center;justify-content:flex-start;gap:var(--s3)}.btn:disabled{cursor:wait}.spinner{width:18px;height:18px;flex:none;border-radius:50%;border:3px solid var(--champagne);border-top-color:var(--champagne);animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.btn.loading{cursor:wait;opacity:.85;display:flex;align-items:center;justify-content:flex-start;gap:var(--s3)}.btn:disabled{cursor:wait}
+.comet-loader{width:20px;height:20px;flex:none;display:block}.comet-loader.large{width:44px;height:44px}
+.comet-track{fill:none;stroke:currentColor;stroke-width:3;opacity:.18}
+.comet-tail{fill:none;stroke:var(--burnt-amber);stroke-width:3.5;stroke-linecap:round;opacity:.18}
+.comet-arc{fill:none;stroke:var(--burnt-amber);stroke-width:3.5;stroke-linecap:round}
+.comet-head{fill:var(--champagne);stroke:var(--burnt-amber);stroke-width:1.5}
+.btn .comet-tail{stroke:var(--champagne);opacity:.35}.btn .comet-arc{stroke:var(--champagne)}.btn .comet-head{fill:var(--burnt-amber);stroke:var(--champagne)}
+.comet-orbit{transform-origin:50% 50%;transform-box:fill-box;animation:comet-spin .9s linear infinite}
+@keyframes comet-spin{to{transform:rotate(360deg)}}@keyframes spin{to{transform:rotate(360deg)}}
+.page-loading{display:flex;align-items:center;gap:var(--s3);color:var(--mocha);font-weight:600;padding:var(--s3) 0}
+@media(prefers-reduced-motion:reduce){.comet-orbit{animation:none}}
 .pw-wrap{position:relative}.pw-wrap input{padding-right:52px}.eye-btn{position:absolute;right:6px;top:50%;transform:translateY(-58%);width:40px;height:36px;border:0;background:transparent;cursor:pointer;font-size:20px;line-height:1;border-radius:8px;color:var(--burnt-amber);touch-action:none;-webkit-user-select:none;user-select:none}.eye-btn:active,.eye-btn.on{background:var(--champagne-light)}
 button:not(.eye-btn),.btn{transition:transform .08s ease,box-shadow .08s ease,background .15s ease}button:not(.eye-btn):active:not(:disabled),.btn:active{transform:scale(.97) translateY(1px);box-shadow:inset 0 2px 6px #2e1a1240}
 @media(prefers-reduced-motion:reduce){button:not(.eye-btn):active:not(:disabled),.btn:active{transform:none;box-shadow:none}}
 @media(max-width:600px){.hero img{width:128px;height:128px}table{font-size:13px}header{flex-wrap:wrap}
 .sticky-action{position:sticky;bottom:var(--s3);z-index:5;width:100%;box-shadow:0 4px 16px #2e1a1233}}
-.btn.busy{cursor:wait;opacity:.85}.btn.busy::before{content:"";display:inline-block;width:14px;height:14px;margin-right:var(--s2);vertical-align:-2px;border-radius:50%;border:2px solid var(--champagne);border-top-color:transparent;animation:spin .7s linear infinite}
+.btn.busy{cursor:wait;opacity:.85}.btn.busy::before{content:"";display:inline-block;width:14px;height:14px;margin-right:var(--s2);vertical-align:-2px;border-radius:50%;border:2px solid #e9d2a055;border-top-color:var(--burnt-amber);border-right-color:var(--champagne);animation:spin .7s linear infinite}
 .btn.done{background:var(--burnt-amber);border-color:var(--burnt-amber);color:var(--champagne-light)}.btn.done::after{content:" \2713";font-weight:700}
 @media(prefers-reduced-motion:reduce){.btn.busy::before{animation:none}}</style></head><body>
 <header><b>S.S.S. Inter College</b><nav aria-label="Main" style="margin:0"><a href="/" style="color:var(--champagne)">Home</a> <a href="/login" style="color:var(--champagne)">Login</a> <a href="/contact" style="color:var(--champagne)">Contact</a></nav><span>Daha (Baghpat)</span></header>
@@ -133,7 +143,8 @@ let me=null,csrf='',classes=[],credSlips=[]; // credSlips: temporary passwords s
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const CONTACT_EMAIL='sssintercollege2026gmail.com@gmail.com'; // NOTE: email as displayed on school site — looks odd (double gmail), verify with school
 let lastBtn=null;function toast(msg,type=''){if(lastBtn){lastBtn.classList.remove('busy');if(!type){lastBtn.classList.add('done');setTimeout(()=>lastBtn&&lastBtn.classList.remove('done'),1400)}}const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),4200)}
-function skeleton(){$('view').innerHTML='<div aria-busy="true"><div class="skel" style="height:28px;width:45%"></div><div class="skel" style="height:90px"></div><div class="skel" style="height:90px"></div></div>'}
+function cometLoader(cls=''){return `<svg class="comet-loader ${cls}" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle class="comet-track" cx="20" cy="20" r="16"/><g class="comet-orbit"><circle class="comet-tail" cx="20" cy="20" r="16" stroke-dasharray="52 49" transform="rotate(-190 20 20)"/><circle class="comet-arc" cx="20" cy="20" r="16" stroke-dasharray="30 71" transform="rotate(-108 20 20)"/><circle class="comet-head" cx="36" cy="20" r="3.2"/></g></svg>`}
+function skeleton(){$('view').innerHTML='<div aria-busy="true"><div class="page-loading" role="status">'+cometLoader('large')+'<span>Loading...</span></div><div class="skel" style="height:28px;width:45%"></div><div class="skel" style="height:90px"></div><div class="skel" style="height:90px"></div></div>'}
 const emptyState=m=>`<div class="empty"><b>Nothing here yet</b><br>${esc(m)}</div>`;
 function consent(){try{return JSON.parse(localStorage.getItem('sss-consent'))}catch(e){return null}}
 function openConsent(){const c=consent()||{};$('consAnalytics').checked=!!c.analytics;$('consMarketing').checked=!!c.marketing;$('consent').style.display='block'}
@@ -166,7 +177,7 @@ function chooseRole(role){selectedRole=role;$('loginTitle').textContent=ROLE_LAB
 async function api(url,opt={}){opt.headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(opt.headers||{})};if(opt.body)opt.body=JSON.stringify(opt.body);const r=await fetch(url,opt);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error');return d}
 function setBtnLoading(id,loading,label){const b=$(id);if(!b)return false;
  if(loading){if(b.disabled)return false;b.dataset.label=b.innerHTML;b.disabled=true;b.classList.add('loading');b.setAttribute('aria-busy','true');
-  b.innerHTML='<span class="spinner" aria-hidden="true"></span><span>'+label+'</span>';return true}
+  b.innerHTML=cometLoader()+'<span>'+label+'</span>';return true}
  b.disabled=false;b.classList.remove('loading');b.removeAttribute('aria-busy');if(b.dataset.label)b.innerHTML=b.dataset.label;return true}
 async function login(){if(!selectedRole){showRoleStep();return}if(!setBtnLoading('loginBtn',true,'Logging in...'))return;$('loginErr').textContent='';
  try{const d=await api('/api/login',{method:'POST',body:{username:$('username').value,password:$('password').value}});me=d.user;csrf=d.csrf;
@@ -187,7 +198,7 @@ async function start(){$('landing').style.display='none';$('contactBox').style.d
  if(me.role==='admin')tabs.push(['teachers','Teachers'],['accounts','Accounts'],['classes','Classes'],['requests','Access Requests']);
  if(me.role==='teacher')tabs.push(['requests','Class Access']);
  // Render tabs FIRST so a slow/failed classes fetch can never leave an empty dashboard
- $('nav').innerHTML=tabs.map(t=>`<button onclick="show('${t[0]}',this)">${t[1]}</button>`).join('');
+ $('nav').innerHTML=tabs.map(t=>`<button onclick="show('${t[0]}',this)">${t[1]}</button>`).join('');skeleton();
  try{classes=await api('/api/classes')}catch(e){classes=[];toast('Classes load nahi hui: '+e.message,'error')}
  show('dashboard',$('nav').firstChild)}
 function slipHtml(){return credSlips.length?`<div class="slip-box"><b>Login Slips — Temporary Passwords (shown once, print now)</b>
