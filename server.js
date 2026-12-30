@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS access_requests(id INTEGER PRIMARY KEY,teacher_id INT
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,csrf TEXT,expires_at INTEGER);
 CREATE TABLE IF NOT EXISTS contact_messages(id INTEGER PRIMARY KEY,name TEXT,contact TEXT,message TEXT,status TEXT DEFAULT 'queued',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,title TEXT,category TEXT CHECK(category IN('syllabus','datesheet','notice','other')),class_id INTEGER,filename TEXT,mime TEXT,size INTEGER,data_base64 TEXT,uploaded_by INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS admission_applications(id INTEGER PRIMARY KEY,student_name TEXT,class_applying TEXT,parent_name TEXT,phone TEXT,email TEXT,previous_school TEXT,message TEXT,email_status TEXT DEFAULT 'queued',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS conversion_events(event TEXT,page TEXT,day TEXT,count INTEGER DEFAULT 0,PRIMARY KEY(event,page,day));`);
 function hash(p){const s=crypto.randomBytes(16).toString('hex');return s+':'+crypto.scryptSync(p,s,64).toString('hex')}
 function verify(p,h){const[s,x]=h.split(':');return crypto.timingSafeEqual(Buffer.from(x,'hex'),crypto.scryptSync(p,s,64))}
@@ -102,11 +103,11 @@ app.use((req,res,next)=>{res.set({
 function page(req,res,file,status=200){let html=fs.readFileSync(path.join(__dirname,'public',file),'utf8');
  html=html.replaceAll('__SITE_URL__',origin(req));
  res.status(status).type('html').set('Cache-Control','no-cache').send(html)}
-app.get(['/', '/index.html','/login','/contact'],(req,res)=>page(req,res,'index.html'));
+app.get(['/', '/index.html','/login','/contact','/admission'],(req,res)=>page(req,res,'index.html'));
 app.get('/robots.txt',(req,res)=>res.type('text').set('Cache-Control','public,max-age=86400')
  .send('User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: '+origin(req)+'/sitemap.xml\n'));
 app.get('/sitemap.xml',(req,res)=>{const o=origin(req),today=new Date().toISOString().slice(0,10);
- const urls=[['/', '1.0'],['/login','0.8'],['/contact','0.6']];
+ const urls=[['/', '1.0'],['/login','0.8'],['/admission','0.8'],['/contact','0.6']];
  res.type('application/xml').set('Cache-Control','public,max-age=86400')
  .send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
   +urls.map(([u,pr])=>`<url><loc>${o}${u}</loc><lastmod>${today}</lastmod><priority>${pr}</priority></url>`).join('\n')+'\n</urlset>\n')});
@@ -153,7 +154,7 @@ app.post('/api/change-password',auth,(req,res)=>{const{current_password,new_pass
  res.json({ok:true,must_change_password:false,csrf})});
 app.get('/api/me',auth,(req,res)=>res.json({user:{...req.user,must_change_password:!!req.user.must_change_password},csrf:req.csrf}));
 app.get('/api/dashboard',auth,(req,res)=>{const u=req.user;let q='';
- if(u.role==='admin')return res.json({students:db.prepare('SELECT COUNT(*) c FROM students').get().c,teachers:db.prepare("SELECT COUNT(*) c FROM users WHERE role='teacher'").get().c,classes:db.prepare('SELECT COUNT(*) c FROM classes').get().c,feesDue:db.prepare('SELECT COALESCE(SUM(amount-paid_amount),0) c FROM fees').get().c,pendingRequests:db.prepare("SELECT COUNT(*) c FROM access_requests WHERE status='pending'").get().c});
+ if(u.role==='admin')return res.json({students:db.prepare('SELECT COUNT(*) c FROM students').get().c,teachers:db.prepare("SELECT COUNT(*) c FROM users WHERE role='teacher'").get().c,classes:db.prepare('SELECT COUNT(*) c FROM classes').get().c,feesDue:db.prepare('SELECT COALESCE(SUM(amount-paid_amount),0) c FROM fees').get().c,pendingRequests:db.prepare("SELECT COUNT(*) c FROM access_requests WHERE status='pending'").get().c,applications:db.prepare('SELECT COUNT(*) c FROM admission_applications').get().c});
  if(u.role==='teacher')return res.json({students:db.prepare('SELECT COUNT(*) c FROM students WHERE class_id=?').get(u.class_id).c,myClass:db.prepare('SELECT * FROM classes WHERE id=?').get(u.class_id)});
  const sid=u.student_id;res.json({attendance:db.prepare("SELECT COUNT(*) total,SUM(status='present') present FROM attendance WHERE student_id=?").get(sid),feesDue:db.prepare('SELECT COALESCE(SUM(amount-paid_amount),0) c FROM fees WHERE student_id=?').get(sid).c})});
 app.get('/api/classes',auth,(req,res)=>{let rows=db.prepare('SELECT c.*,u.name teacher_name FROM classes c LEFT JOIN users u ON u.id=c.class_teacher_id ORDER BY c.id').all();
@@ -241,6 +242,40 @@ app.post('/api/contact',async(req,res)=>{const{name,contact,message,website}=req
   db.prepare('UPDATE contact_messages SET status=? WHERE id=?').run(status,id)}
  res.json({ok:true,id,status,mailto:CONTACT_EMAIL?'mailto:'+CONTACT_EMAIL+'?subject='+encodeURIComponent('SSS Inter College enquiry')+'&body='+encodeURIComponent(message):null})});
 app.get('/api/contact',auth,admin,(req,res)=>res.json(db.prepare('SELECT * FROM contact_messages ORDER BY id DESC LIMIT 100').all()));
+// Admission application form: public submit -> stored for principal (Applications tab) +
+// email notification to the school email via CONTACT_WEBHOOK_URL if configured.
+// Without a webhook (or if it fails) email_status stays 'queued' — clearly an outbox,
+// never claimed as emailed. Principal can still read every application in the tab.
+const admissionHits=new Map();
+app.post('/api/admission-applications',async(req,res)=>{
+ const{student_name,class_applying,parent_name,phone,email,previous_school,message,website}=req.body||{};
+ if(website)return res.json({ok:true}); // honeypot: silently drop bots
+ const clean=(v,n)=>String(v||'').trim().slice(0,n);
+ const appData={student_name:clean(student_name,100),class_applying:clean(class_applying,40),
+  parent_name:clean(parent_name,100),phone:clean(phone,20),email:clean(email,120),
+  previous_school:clean(previous_school,150),message:clean(message,2000)};
+ if(!appData.student_name||!appData.class_applying||!appData.parent_name||!appData.phone)
+  return res.status(400).json({error:'Student name, class applying for, parent name and phone are required'});
+ if(!/^[+()\-\s0-9]{10,20}$/.test(appData.phone)||appData.phone.replace(/\D/g,'').length<10||appData.phone.replace(/\D/g,'').length>15)
+  return res.status(400).json({error:'Enter a valid phone number'});
+ if(appData.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(appData.email))
+  return res.status(400).json({error:'Enter a valid email address'});
+ const now=Date.now(),hits=(admissionHits.get(req.ip)||[]).filter(t=>now-t<3600000);
+ if(hits.length>=5)return res.status(429).json({error:'Too many applications, try later'});
+ hits.push(now);admissionHits.set(req.ip,hits);
+ const id=db.prepare(`INSERT INTO admission_applications(student_name,class_applying,parent_name,phone,email,previous_school,message)
+  VALUES(?,?,?,?,?,?,?)`).run(appData.student_name,appData.class_applying,appData.parent_name,appData.phone,appData.email,appData.previous_school,appData.message).lastInsertRowid;
+ let email_status='queued';
+ if(process.env.CONTACT_WEBHOOK_URL){try{const r=await fetch(process.env.CONTACT_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({to:CONTACT_EMAIL,subject:'New Admission Application — '+appData.student_name+' ('+appData.class_applying+')',
+    type:'admission_application',application_id:id,...appData,
+    text:'New admission application\nStudent: '+appData.student_name+'\nClass applying for: '+appData.class_applying+
+     '\nParent: '+appData.parent_name+'\nPhone: '+appData.phone+'\nEmail: '+(appData.email||'-')+
+     '\nPrevious school: '+(appData.previous_school||'-')+'\nMessage: '+(appData.message||'-')})});
+  email_status=r.ok?'sent':'queued';}catch(e){email_status='queued'}
+  db.prepare('UPDATE admission_applications SET email_status=? WHERE id=?').run(email_status,id)}
+ res.json({ok:true,id,email_status,email_to:CONTACT_EMAIL})});
+app.get('/api/admission-applications',auth,admin,(req,res)=>res.json(db.prepare('SELECT * FROM admission_applications ORDER BY id DESC LIMIT 200').all()));
 // Conversion tracking (item 7): anonymous daily aggregates only, sent by client only after analytics consent. No IP/UA/cookies stored.
 app.post('/api/events',(req,res)=>{const{event,page:pg}=req.body||{};
  if(!/^[a-z_]{2,40}$/.test(event||''))return res.status(400).json({error:'Bad event'});
