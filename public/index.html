@@ -39,6 +39,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:9px;border-bottom:1px so
 #consent label{display:flex;gap:10px;align-items:center;margin:8px 0}#consent input{width:auto;margin:0}
 footer a{color:var(--champagne);margin:0 8px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.skel{background:var(--champagne-light)}}
+.pw-wrap{position:relative}.pw-wrap input{padding-right:52px}.eye-btn{position:absolute;right:6px;top:50%;transform:translateY(-58%);width:40px;height:36px;border:0;background:transparent;cursor:pointer;font-size:20px;line-height:1;border-radius:8px;color:var(--burnt-amber);touch-action:none;-webkit-user-select:none;user-select:none}.eye-btn:active{background:var(--champagne-light)}
 @media(max-width:600px){.hero img{width:150px;height:150px}table{font-size:13px}}</style></head><body>
 <header><b>S.S.S. Inter College</b><nav aria-label="Main" style="margin:0"><a href="/" style="color:var(--champagne)">Home</a> <a href="/login" style="color:var(--champagne)">Login</a> <a href="/contact" style="color:var(--champagne)">Contact</a></nav><span>Daha (Baghpat)</span></header>
 <nav class="breadcrumb" aria-label="Breadcrumb"><ol id="crumbs"><li><a href="/">Home</a></li></ol></nav>
@@ -67,13 +68,13 @@ Office Hours: Monday–Saturday, 9 AM – 2 PM</div>
 <input id="ctWeb" tabindex="-1" autocomplete="off" style="display:none" aria-hidden="true">
 <button class="btn" onclick="sendContact()">Send Message</button>
 <p id="ctMail"></p></div></section>
-<section id="loginBox"><div class="panel" style="max-width:420px;margin:auto"><h2>Login</h2><label>Username</label><input id="username" autocomplete="username"><label>Password</label><input id="password" type="password" autocomplete="current-password"><button class="btn" style="width:100%" onclick="login()">Login</button><p class="err" id="loginErr"></p><p><small>Demo: principal/admin123 • teacher1/teacher123 • student1/student123</small></p></div></section>
+<section id="loginBox"><div class="panel" style="max-width:420px;margin:auto"><h2>Login</h2><label>Username</label><input id="username" autocomplete="username"><label>Password</label><div class="pw-wrap"><input id="password" type="password" autocomplete="current-password"><button type="button" class="eye-btn" data-target="password" aria-label="Hold to show password" title="Hold to show password">👁️</button></div><button class="btn" style="width:100%" onclick="login()">Login</button><p class="err" id="loginErr"></p></div></section>
 
 <section id="changeBox" style="display:none;max-width:1050px;margin:24px auto;padding:0 16px"><div class="panel" style="max-width:420px;margin:auto"><h2>Change Password</h2>
 <p>First login hai — dashboard se pehle apna naya password set karo. Temporary password dobara use nahi hoga.</p>
-<label>Temporary Password</label><input id="cpCurrent" type="password" autocomplete="current-password">
-<label>New Password (min 8, letters + numbers)</label><input id="cpNew" type="password" autocomplete="new-password">
-<label>Confirm New Password</label><input id="cpConfirm" type="password" autocomplete="new-password">
+<label>Temporary Password</label><div class="pw-wrap"><input id="cpCurrent" type="password" autocomplete="current-password"><button type="button" class="eye-btn" data-target="cpCurrent" aria-label="Hold to show password" title="Hold to show password">👁️</button></div>
+<label>New Password (min 8, letters + numbers)</label><div class="pw-wrap"><input id="cpNew" type="password" autocomplete="new-password"><button type="button" class="eye-btn" data-target="cpNew" aria-label="Hold to show password" title="Hold to show password">👁️</button></div>
+<label>Confirm New Password</label><div class="pw-wrap"><input id="cpConfirm" type="password" autocomplete="new-password"><button type="button" class="eye-btn" data-target="cpConfirm" aria-label="Hold to show password" title="Hold to show password">👁️</button></div>
 <button class="btn" style="width:100%" onclick="changePassword()">Set New Password</button>
 <p class="err" id="cpErr"></p><button class="btn light" onclick="logout()">Logout</button></div></section>
 <section id="app"><div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><div><h2 id="welcome"></h2><span id="role"></span></div><button class="btn light" onclick="logout()">Logout</button></div>
@@ -213,4 +214,5 @@ if(location.pathname==='/contact'){setMeta('contact');setTimeout(()=>$('contactB
 if(CONTACT_EMAIL)$('ctMail').innerHTML='Email: <a href="mailto:'+esc(CONTACT_EMAIL)+'">'+esc(CONTACT_EMAIL)+'</a>';
 api('/api/me').then(d=>{me=d.user;csrf=d.csrf;start()}).catch(()=>{});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+document.querySelectorAll('.eye-btn').forEach(function(b){var inp=document.getElementById(b.dataset.target);function show(e){if(e)e.preventDefault();inp.type='text';b.textContent='🙈'}function hide(){inp.type='password';b.textContent='👁️'}b.addEventListener('mousedown',show);b.addEventListener('touchstart',show,{passive:false});b.addEventListener('mouseup',hide);b.addEventListener('mouseleave',hide);b.addEventListener('touchend',hide);b.addEventListener('touchcancel',hide);b.addEventListener('keydown',function(e){if(e.key===' '||e.key==='Enter')show(e)});b.addEventListener('keyup',hide);b.addEventListener('blur',hide);window.addEventListener('mouseup',hide)});
 </script></body></html>
