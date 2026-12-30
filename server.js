@@ -84,8 +84,11 @@ seed();
 [['Christmas Holiday','School will remain closed on 25/12/2026 for Christmas.'],
  ['Class 10 & 12 Pre-Board Exams','Class 10 and 12 pre-board examinations will be held from 2 January 2027 to 16 January 2027.'],
  ['Practical Exams','Practical examinations will be held from 11 January 2027 to 28 January 2027.'],
- ['Welcome','Welcome to Swami Sukhdevanand Saraswati Inter College, Daha, Bagpat (UP) digital portal. UDISE Code: 09084113734. Admission Helpline: 8865908022.']]
+ ['Welcome','Welcome to S.S.S. Inter College, Daha, Bagpat (UP) digital portal. UDISE Code: 09084113734. Admission Helpline: 8865908022.']]
 .forEach(([t,b])=>{if(!db.prepare('SELECT 1 FROM notices WHERE title=?').get(t))db.prepare('INSERT INTO notices(title,body,audience) VALUES(?,?,?)').run(t,b,'all')});
+// Rename school in the seeded Welcome notice on DBs created before the SSS-only naming
+db.prepare("UPDATE notices SET body=? WHERE title='Welcome' AND body LIKE '%digital portal%'")
+ .run('Welcome to S.S.S. Inter College, Daha, Bagpat (UP) digital portal. UDISE Code: 09084113734. Admission Helpline: 8865908022.');
 const fs=require('fs');
 const SITE_URL=(process.env.SITE_URL||'').replace(/\/$/,'');
 const CONTACT_EMAIL=process.env.CONTACT_EMAIL||'sssintercollege2026gmail.com@gmail.com'; // as displayed on school site; looks odd (double gmail) — verify
