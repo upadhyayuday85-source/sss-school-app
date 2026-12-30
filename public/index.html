@@ -4,7 +4,8 @@
 <link rel="canonical" href="__SITE_URL__/">
 <link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-<link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#4a2c20">
+<link rel="manifest" href="/manifest.json"><meta name="theme-color" id="themeColor" content="#4a2c20">
+<script>(function(){var t=null;try{t=localStorage.getItem('sss-theme')}catch(e){}if(t!=='dark'&&t!=='light')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=t;var m=document.getElementById('themeColor');if(m)m.content=t==='dark'?'#150d08':'#4a2c20';})()</script>
 <meta property="og:type" content="website"><meta property="og:site_name" content="S.S.S. Inter College">
 <meta property="og:title" content="S.S.S. Inter College, Daha (Baghpat) — School App">
 <meta property="og:description" content="Students, teachers, fees, attendance, marks and notices — all school data in one secure app.">
@@ -82,8 +83,46 @@ button:not(.eye-btn),.btn{transition:transform .08s ease,box-shadow .08s ease,ba
 .sticky-action{position:sticky;bottom:var(--s3);z-index:5;width:100%;box-shadow:0 4px 16px #2e1a1233}}
 .btn.busy{cursor:wait;opacity:.85}.btn.busy::before{content:"";display:inline-block;width:14px;height:14px;margin-right:var(--s2);vertical-align:-2px;border-radius:50%;border:2px solid #e9d2a055;border-top-color:var(--burnt-amber);border-right-color:var(--champagne);animation:spin .7s linear infinite}
 .btn.done{background:var(--burnt-amber);border-color:var(--burnt-amber);color:var(--champagne-light)}.btn.done::after{content:" \2713";font-weight:700}
-@media(prefers-reduced-motion:reduce){.btn.busy::before{animation:none}}</style></head><body>
-<header><b>S.S.S. Inter College</b><nav aria-label="Main" style="margin:0"><a href="/" style="color:var(--champagne)">Home</a> <a href="/login" style="color:var(--champagne)">Login</a> <a href="/contact" style="color:var(--champagne)">Contact</a></nav><span>Daha (Baghpat)</span></header>
+@media(prefers-reduced-motion:reduce){.btn.busy::before{animation:none}}
+a{color:var(--burnt-amber)}
+:root{color-scheme:light}html[data-theme="dark"]{color-scheme:dark;--mocha:#e9d2a0;--mocha-deep:#f7ecd2;--champagne:#8a6a3f;--champagne-light:#3a2417;--burnt-amber:#e09a4a;--cream:#1d120c;--card:#2b1a11}
+html[data-theme="dark"] header,html[data-theme="dark"] footer,html[data-theme="dark"] .toast{background:#150d08;color:#f7ecd2}
+html[data-theme="dark"] header b,html[data-theme="dark"] header a,html[data-theme="dark"] footer a{color:#e9d2a0!important}
+html[data-theme="dark"] .btn{background:#a85b12;border-color:#a85b12;color:#fff7e6}
+html[data-theme="dark"] .btn:hover{background:#c46f1e;border-color:#c46f1e}
+html[data-theme="dark"] .btn.gold{background:#e9d2a0;border-color:#e9d2a0;color:#2e1a12}
+html[data-theme="dark"] .btn.gold:hover{background:#a85b12;color:#fff7e6}
+html[data-theme="dark"] .btn.light{background:#3a2417;border-color:#8a6a3f;color:#e9d2a0}
+html[data-theme="dark"] .btn.done{background:#a85b12;border-color:#a85b12;color:#fff7e6}
+html[data-theme="dark"] th{background:#3a2417;color:#e9d2a0}
+html[data-theme="dark"] nav button{border-color:#8a6a3f}
+html[data-theme="dark"] nav button.on{background:#a85b12;border-color:#a85b12;color:#fff7e6}
+html[data-theme="dark"] .err{color:#ff9d8a}
+html[data-theme="dark"] ::placeholder{color:#c9a86f;opacity:1}
+html[data-theme="dark"] .hero img{background:#f7ecd2}
+body,.card,.panel,header,footer,input,select,textarea,.role-btn{transition:background-color .2s ease,color .2s ease,border-color .2s ease}
+.theme-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;flex:none;background:transparent;border:1px solid var(--champagne);border-radius:var(--r);color:#e9d2a0;cursor:pointer;padding:0}
+.theme-btn svg{width:20px;height:20px;display:block}
+.theme-btn .ic-sun{display:none}html[data-theme="dark"] .theme-btn .ic-sun{display:block}html[data-theme="dark"] .theme-btn .ic-moon{display:none}
+@media(prefers-reduced-motion:reduce){body,.card,.panel,header,footer,input,select,textarea,.role-btn{transition:none}}
+/* Button press micro-interaction: spring scale + shadow collapse + ripple + light sweep (original) */
+:root{--press-ripple:rgba(247,236,210,.45);--press-sweep:rgba(255,250,240,.35);--press-shadow:rgba(46,26,18,.28);--press-glow:rgba(168,91,18,.35)}
+html[data-theme="dark"]{--press-ripple:rgba(247,236,210,.32);--press-sweep:rgba(255,247,230,.28);--press-shadow:rgba(0,0,0,.55);--press-glow:rgba(224,154,74,.45)}
+button,.btn{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:not(.eye-btn),.btn{position:relative;overflow:hidden;isolation:isolate;box-shadow:0 3px 0 var(--press-shadow),0 6px 14px -6px var(--press-shadow);transition:transform .18s cubic-bezier(.34,1.56,.64,1),box-shadow .18s ease,background .15s ease,border-color .15s ease,color .15s ease}
+button:not(.eye-btn):hover:not(:disabled),.btn:hover{transform:translateY(-1px);box-shadow:0 4px 0 var(--press-shadow),0 10px 18px -8px var(--press-glow)}
+button:not(.eye-btn):active:not(:disabled),button:not(.eye-btn).is-pressed:not(:disabled),.btn:active,.btn.is-pressed{transform:scale(.965) translateY(2px);box-shadow:0 1px 0 var(--press-shadow),inset 0 3px 8px var(--press-shadow),0 0 0 3px var(--press-glow);transition-duration:.07s}
+button:focus-visible,.btn:focus-visible{outline:3px solid var(--burnt-amber);outline-offset:2px}
+button:disabled,.btn:disabled{box-shadow:none}
+.back-btn,.theme-btn{box-shadow:none}.back-btn:hover:not(:disabled),.theme-btn:hover:not(:disabled){box-shadow:0 0 0 3px var(--press-glow)}
+.eye-btn{overflow:hidden;isolation:isolate;transition:transform .18s cubic-bezier(.34,1.56,.64,1),background .15s ease,box-shadow .18s ease}
+.eye-btn.is-pressed{transform:translateY(-58%) scale(.9);box-shadow:inset 0 2px 6px var(--press-shadow),0 0 0 3px var(--press-glow);transition-duration:.07s}
+.press-ripple{position:absolute;border-radius:50%;background:var(--press-ripple);box-shadow:0 0 18px 6px var(--press-glow);pointer-events:none;transform:translate(-50%,-50%) scale(0);opacity:.9;animation:press-ripple .55s ease-out forwards;z-index:1}
+@keyframes press-ripple{to{transform:translate(-50%,-50%) scale(1);opacity:0}}
+.press-sweep{position:absolute;top:-20%;bottom:-20%;left:0;width:38%;background:var(--press-sweep);pointer-events:none;transform:translateX(-160%) skewX(-18deg);animation:press-sweep .5s ease-out forwards;z-index:1}
+@keyframes press-sweep{to{transform:translateX(340%) skewX(-18deg);opacity:0}}
+@media(prefers-reduced-motion:reduce){button:not(.eye-btn),.btn,.eye-btn{transition:none}button:not(.eye-btn):hover:not(:disabled),.btn:hover,button:not(.eye-btn):active:not(:disabled),button:not(.eye-btn).is-pressed:not(:disabled),.btn:active,.btn.is-pressed{transform:none}.eye-btn.is-pressed{transform:translateY(-58%)}.press-ripple,.press-sweep{display:none;animation:none}}</style></head><body>
+<header><b>S.S.S. Inter College</b><nav aria-label="Main" style="margin:0"><a href="/" style="color:var(--champagne)">Home</a> <a href="/login" style="color:var(--champagne)">Login</a> <a href="/contact" style="color:var(--champagne)">Contact</a></nav><span>Daha (Baghpat)</span><button type="button" class="theme-btn" id="themeToggle" onclick="toggleTheme()" aria-label="Switch to dark theme" aria-pressed="false" title="Dark / light theme"><svg class="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button></header>
 <nav class="breadcrumb" aria-label="Breadcrumb"><ol id="crumbs"><li><a href="/">Home</a></li></ol></nav>
 <section id="landing"><div class="hero"><picture><source srcset="/logo.webp" type="image/webp"><img src="/logo.jpeg" alt="S.S.S. Inter College logo" width="160" height="160" fetchpriority="high" decoding="async"></picture><h1>Swami Sukhdevanand Saraswati Inter College</h1><div class="sub">S.S.S. Inter College, Daha, Bagpat (UP) • विद्या ददाति विनयं</div>
 <p>Classes 6–12 • UP Board, Prayagraj • UDISE Code: 09084113734<br>Students, teachers, fees, attendance, marks and notices — all school data in one secure app.</p>
@@ -139,7 +178,11 @@ button:not(.eye-btn),.btn{transition:transform .08s ease,box-shadow .08s ease,ba
 <button class="btn" onclick="saveConsent(false)">Save Preferences</button>
 <button class="btn light" onclick="saveConsent('reject')">Reject Optional</button></div></div>
 <script>
-let me=null,csrf='',classes=[],credSlips=[]; // credSlips: temporary passwords shown once, kept only in this page for printing
+let me=null,csrf='',classes=[],credSlips=[];
+function applyTheme(t,persist){document.documentElement.dataset.theme=t;const m=document.getElementById('themeColor');if(m)m.content=t==='dark'?'#150d08':'#4a2c20';const b=document.getElementById('themeToggle');if(b){b.setAttribute('aria-pressed',t==='dark'?'true':'false');b.setAttribute('aria-label',t==='dark'?'Switch to light theme':'Switch to dark theme')}if(persist){try{localStorage.setItem('sss-theme',t)}catch(e){}}}
+function toggleTheme(){applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark',true)}
+applyTheme(document.documentElement.dataset.theme==='dark'?'dark':'light',false);
+if(window.matchMedia)matchMedia('(prefers-color-scheme: dark)').addEventListener('change',function(e){let saved=null;try{saved=localStorage.getItem('sss-theme')}catch(err){}if(saved!=='dark'&&saved!=='light')applyTheme(e.matches?'dark':'light',false)}); // credSlips: temporary passwords shown once, kept only in this page for printing
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const CONTACT_EMAIL='sssintercollege2026gmail.com@gmail.com'; // NOTE: email as displayed on school site — looks odd (double gmail), verify with school
 let lastBtn=null;function toast(msg,type=''){if(lastBtn){lastBtn.classList.remove('busy');if(!type){lastBtn.classList.add('done');setTimeout(()=>lastBtn&&lastBtn.classList.remove('done'),1400)}}const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),4200)}
@@ -299,5 +342,18 @@ if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch
 document.addEventListener('click',function(e){const b=e.target.closest('button.btn');if(!b||b.disabled||b.id==='loginBtn'||b.id==='changePwBtn')return;
  lastBtn=b;b.classList.remove('done');b.classList.add('busy');setTimeout(()=>b.classList.remove('busy'),8000)});
 document.querySelectorAll('input,textarea,select').forEach(function(el){el.addEventListener('focus',function(){setTimeout(()=>el.scrollIntoView({block:'center',behavior:'smooth'}),250)})});
+// Press feedback for every button: ripple from tap point + light sweep; skipped for reduced motion.
+(function(){var reduced=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)');
+function pressFx(b,x,y){if(!b||b.disabled||(reduced&&reduced.matches))return;var r=b.getBoundingClientRect();if(!r.width||!r.height)return;
+ var d=Math.max(r.width,r.height)*2.2,rip=document.createElement('span');rip.className='press-ripple';rip.setAttribute('aria-hidden','true');
+ rip.style.width=rip.style.height=d+'px';rip.style.left=(x-r.left)+'px';rip.style.top=(y-r.top)+'px';b.appendChild(rip);
+ var sw=document.createElement('span');sw.className='press-sweep';sw.setAttribute('aria-hidden','true');b.appendChild(sw);
+ setTimeout(function(){rip.remove();sw.remove()},650)}
+function btnOf(e){var b=e.target.closest?e.target.closest('button,.btn'):null;return b&&!b.disabled?b:null}
+document.addEventListener('pointerdown',function(e){var b=btnOf(e);if(!b)return;b.classList.add('is-pressed');pressFx(b,e.clientX,e.clientY)},{passive:true});
+['pointerup','pointercancel'].forEach(function(t){document.addEventListener(t,function(){setTimeout(function(){document.querySelectorAll('.is-pressed').forEach(function(b){b.classList.remove('is-pressed')})},90)},{passive:true})});
+document.addEventListener('pointerout',function(e){var b=btnOf(e);if(b&&!b.contains(e.relatedTarget))b.classList.remove('is-pressed')},{passive:true});
+document.addEventListener('click',function(e){if(e.detail!==0)return;var b=btnOf(e);if(!b)return;var r=b.getBoundingClientRect();pressFx(b,r.left+r.width/2,r.top+r.height/2)})})();
+
 document.querySelectorAll('.eye-btn').forEach(function(b){var inp=document.getElementById(b.dataset.target);function show(e){if(e)e.preventDefault();inp.type='text';b.classList.add('on');b.setAttribute('aria-pressed','true')}function hide(){inp.type='password';b.classList.remove('on');b.setAttribute('aria-pressed','false')}b.addEventListener('mousedown',show);b.addEventListener('touchstart',show,{passive:false});b.addEventListener('mouseup',hide);b.addEventListener('mouseleave',hide);b.addEventListener('touchend',hide);b.addEventListener('touchcancel',hide);b.addEventListener('keydown',function(e){if(e.key===' '||e.key==='Enter')show(e)});b.addEventListener('keyup',hide);b.addEventListener('blur',hide);window.addEventListener('mouseup',hide)});
 </script></body></html>
