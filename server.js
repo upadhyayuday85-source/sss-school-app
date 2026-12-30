@@ -24,7 +24,7 @@ if(!userCols.includes('session_version'))db.exec('ALTER TABLE users ADD COLUMN s
 // Stateless signed sessions: Vercel serverless instances each have their own /tmp SQLite DB,
 // so DB-stored sessions vanish between instances (login lost on reload, tabs never render).
 // A signed cookie survives across instances. Set SESSION_SECRET in Vercel env for real use;
-// the fallback only keeps the demo working and must be replaced before real school data.
+// the fallback must be replaced (SESSION_SECRET env) before real school data is entered.
 const SESSION_SECRET=process.env.SESSION_SECRET||'sss-demo-secret-set-SESSION_SECRET-in-vercel-env';
 const b64=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
 const sign=x=>crypto.createHmac('sha256',SESSION_SECRET).update(x).digest('base64url');
@@ -46,21 +46,37 @@ function makeUsername(name,roll){const base=String(name).toLowerCase().normalize
  let candidate=rollPart?base+'.'+rollPart:base,n=2;
  while(db.prepare('SELECT 1 FROM users WHERE username=?').get(candidate))candidate=(rollPart?base+'.'+rollPart:base)+'.'+(n++);
  return candidate}
-function seed(){if(db.prepare('SELECT COUNT(*) c FROM users').get().c)return;
- const insC=db.prepare('INSERT INTO classes(name,section) VALUES(?,?)');const c10=insC.run('10','A').lastInsertRowid,c9=insC.run('9','A').lastInsertRowid,c12=insC.run('12','Science').lastInsertRowid;
- const insU=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,phone) VALUES(?,?,?,?,?,?)');
- insU.run('principal',hash('admin123'),'admin','Principal',null,'');
- const t1=insU.run('teacher1',hash('teacher123'),'teacher','Demo Teacher (10-A)',c10,'').lastInsertRowid;
- const t2=insU.run('teacher2',hash('teacher123'),'teacher','Demo Teacher (9-A)',c9,'').lastInsertRowid;
- db.prepare('UPDATE classes SET class_teacher_id=? WHERE id=?').run(t1,c10);db.prepare('UPDATE classes SET class_teacher_id=? WHERE id=?').run(t2,c9);
- const names=[['Aarav Kumar',c10],['Priya Sharma',c10],['Rohan Singh',c10],['Sneha Verma',c9],['Kunal Tyagi',c9],['Anjali Yadav',c12]];
- const insS=db.prepare('INSERT INTO students(name,roll_no,class_id,parent_name,phone) VALUES(?,?,?,?,?)');
- names.forEach(([n,c],i)=>{const sid=insS.run(n,String(i+1),c,'Parent of '+n.split(' ')[0],'98XXXXXXXX').lastInsertRowid;
-  const uid=insU.run('student'+(i+1),hash('student123'),'student',n,c,'').lastInsertRowid;
-  db.prepare('UPDATE students SET user_id=? WHERE id=?').run(uid,sid);db.prepare('UPDATE users SET student_id=? WHERE id=?').run(sid,uid);
-  db.prepare('INSERT INTO fees(student_id,month,amount,paid_amount,due_date) VALUES(?,?,?,?,?)').run(sid,'December 2026',1500,i%2?1500:500,'2026-12-31');
-  db.prepare('INSERT INTO attendance(student_id,date,status,marked_by) VALUES(?,?,?,?)').run(sid,new Date().toISOString().slice(0,10),i%3?'present':'absent',t1);
-  [['Hindi',78],['English',84],['Mathematics',72],['Science',88]].forEach(([s,m])=>db.prepare('INSERT INTO marks(student_id,subject,exam,obtained,max_marks) VALUES(?,?,?,?,100)').run(sid,s,'Half Yearly',m-i*2));});
+// Clean start for the principal: only the principal admin account is seeded.
+// No demo students/teachers/classes/fees/attendance/marks. Real school notices below stay.
+// Legacy demo rows from earlier builds are purged once on startup so an already-seeded
+// DB also comes up clean; real rows added by the principal are left untouched.
+function seed(){
+ const demoUsers=db.prepare("SELECT id,student_id,class_id FROM users WHERE username IN('teacher1','teacher2','student1','student2','student3','student4','student5','student6')").all();
+ if(demoUsers.length){
+  const demoIds=demoUsers.map(u=>u.id);
+  const demoStudentIds=[...new Set(demoUsers.map(u=>u.student_id).filter(Boolean)
+   .concat(db.prepare("SELECT id FROM students WHERE user_id IN("+demoIds.join(',')+")").all().map(r=>r.id)))];
+  const demoClassIds=[...new Set(db.prepare("SELECT id FROM classes WHERE class_teacher_id IN("+demoIds.join(',')+")").all().map(r=>r.id)
+   .concat(demoUsers.map(u=>u.class_id).filter(Boolean)))];
+  db.exec('BEGIN');
+  try{
+   if(demoStudentIds.length){const q=demoStudentIds.join(',');
+    db.exec(`DELETE FROM fees WHERE student_id IN(${q});DELETE FROM attendance WHERE student_id IN(${q});
+     DELETE FROM marks WHERE student_id IN(${q});DELETE FROM students WHERE id IN(${q})`)}
+   const q=demoIds.join(',');
+   db.exec(`DELETE FROM access_requests WHERE teacher_id IN(${q});DELETE FROM documents WHERE uploaded_by IN(${q});
+    UPDATE notices SET created_by=NULL WHERE created_by IN(${q});DELETE FROM users WHERE id IN(${q})`);
+   // Remove the old demo classes only if nothing real uses them now
+   demoClassIds.forEach(cid=>{
+    const used=db.prepare(`SELECT (SELECT COUNT(*) FROM students WHERE class_id=?)+(SELECT COUNT(*) FROM users WHERE class_id=?)
+     +(SELECT COUNT(*) FROM documents WHERE class_id=?)+(SELECT COUNT(*) FROM access_requests WHERE class_id=?) c`).get(cid,cid,cid,cid).c;
+    if(!used)db.prepare('DELETE FROM classes WHERE id=?').run(cid)});
+   db.exec('COMMIT');
+  }catch(e){db.exec('ROLLBACK');throw e}
+ }
+ if(!db.prepare("SELECT 1 FROM users WHERE username='principal'").get())
+  db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,phone) VALUES(?,?,?,?,?,?)')
+   .run('principal',hash('admin123'),'admin','Principal',null,'');
 }
 seed();
 // School notices (from school site) — inserted once by title, also on already-seeded DBs
