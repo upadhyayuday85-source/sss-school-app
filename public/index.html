@@ -105,7 +105,8 @@ dashboard:['Dashboard — S.S.S. Inter College','Your school dashboard.'],studen
 fees:['Fees — S.S.S. Inter College','Fee details and dues.'],attendance:['Attendance — S.S.S. Inter College','Attendance records.'],
 marks:['Marks — S.S.S. Inter College','Exam marks.'],notices:['Notices — S.S.S. Inter College','School notices.'],
 teachers:['Teachers — S.S.S. Inter College','Teacher accounts.'],classes:['Classes — S.S.S. Inter College','Classes and class teachers.'],
-requests:['Class Access — S.S.S. Inter College','Class access requests and approvals.']};
+requests:['Class Access — S.S.S. Inter College','Class access requests and approvals.'],
+documents:['Documents — S.S.S. Inter College','Syllabus, datesheet and notice documents.']};
 function setMeta(key){const m=META[key]||META.home;document.title=m[0];$('metaDesc').content=m[1];
  const label=key==='home'?'Home':m[0].split(' — ')[0];
  $('crumbs').innerHTML='<li><a href="/">Home</a></li>'+(key==='home'?'':`<li aria-hidden="true">›</li><li aria-current="page">${esc(label)}</li>`)}
@@ -119,11 +120,11 @@ async function api(url,opt={}){opt.headers={'Content-Type':'application/json','X
 async function login(){try{const d=await api('/api/login',{method:'POST',body:{username:$('username').value,password:$('password').value}});me=d.user;csrf=d.csrf;track('login_success');toast('Welcome, '+me.name);start()}catch(e){$('loginErr').textContent=e.message;toast(e.message,'error')}}
 async function logout(){await api('/api/logout',{method:'POST'});location.reload()}
 async function start(){$('landing').style.display='none';$('contactBox').style.display='none';$('loginBox').style.display='none';$('app').style.display='block';$('welcome').textContent='Welcome, '+me.name;$('role').textContent='Role: '+me.role;classes=await api('/api/classes');
- const tabs=[['dashboard','Dashboard'],['students','Students'],['fees','Fees'],['attendance','Attendance'],['marks','Marks'],['notices','Notices']];
+ const tabs=[['dashboard','Dashboard'],['students','Students'],['fees','Fees'],['attendance','Attendance'],['marks','Marks'],['notices','Notices'],['documents','Documents']];
  if(me.role==='admin')tabs.push(['teachers','Teachers'],['classes','Classes'],['requests','Access Requests']);
  if(me.role==='teacher')tabs.push(['requests','Class Access']);
  $('nav').innerHTML=tabs.map(t=>`<button onclick="show('${t[0]}',this)">${t[1]}</button>`).join('');show('dashboard',$('nav').firstChild)}
-function show(v,btn){setMeta(v);skeleton();[...$('nav').children].forEach(b=>b.classList.remove('on'));if(btn)btn.classList.add('on');({dashboard,students,fees,attendance,marks,notices,teachers,classes:classesView,requests}[v]||dashboard)()}
+function show(v,btn){setMeta(v);skeleton();[...$('nav').children].forEach(b=>b.classList.remove('on'));if(btn)btn.classList.add('on');({dashboard,students,fees,attendance,marks,notices,documents,teachers,classes:classesView,requests}[v]||dashboard)()}
 async function dashboard(){const d=await api('/api/dashboard');$('view').innerHTML='<div class="grid">'+Object.entries(d).map(([k,v])=>`<div class="stat"><b>${esc(typeof v==='object'?JSON.stringify(v):v)}</b><br>${esc(k)}</div>`).join('')+'</div>'}
 async function students(){const rows=await api('/api/students');let h='<h3>Students</h3><table><tr><th>Roll</th><th>Name</th><th>Class</th><th>Parent</th><th>Phone</th></tr>'+rows.map(r=>`<tr><td>${esc(r.roll_no)}</td><td>${esc(r.name)}</td><td>${esc(r.class_name)}-${esc(r.section)}</td><td>${esc(r.parent_name)}</td><td>${esc(r.phone)}</td></tr>`).join('')+'</table>';
  if(me.role==='admin')h+=`<h4>Add Student + Parent Login</h4><input id="sn" placeholder="Student name"><input id="sr" placeholder="Roll no"><select id="sc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><input id="sp" placeholder="Parent name"><input id="su" placeholder="Username for parent"><input id="spw" placeholder="Password"><button class="btn" onclick="addStudent()">Add Student</button>`;
@@ -143,6 +144,28 @@ async function marks(){const sid=await myStudentId();const rows=sid?await api('/
 async function notices(){const rows=await api('/api/notices');let h='<h3>Notices</h3>'+(rows.length?rows.map(r=>`<div class="card" style="margin:10px 0"><b>${esc(r.title)}</b><p>${esc(r.body)}</p></div>`).join(''):emptyState('No notices posted yet.'));
  if(me.role!=='student')h+=`<input id="nt" placeholder="Notice title"><textarea id="nb" placeholder="Notice"></textarea><button class="btn" onclick="addNotice()">Post Notice</button>`;$('view').innerHTML=h}
 async function addNotice(){await api('/api/notices',{method:'POST',body:{title:$('nt').value,body:$('nb').value}});toast('Notice posted');notices()}
+
+async function documents(){const rows=await api('/api/documents');
+ let h='<h3>Documents — Syllabus / Datesheet / Notices</h3>'+(rows.length?rows.map(r=>`<div class="card" style="margin:8px 0"><b>${esc(r.title)}</b><br><small>${esc(r.category)} • ${r.class_id?('Class '+esc(r.class_name)+'-'+esc(r.section)):'All Classes'} • ${(r.size/1024).toFixed(0)} KB • ${esc(r.created_at||'')} • by ${esc(r.uploader_name||'')}</small><br>
+ <a class="btn light" href="/api/documents/${r.id}/download?view=1" target="_blank" rel="noopener">View</a> <a class="btn" href="/api/documents/${r.id}/download">Download</a>
+ ${me.role==='admin'||r.uploaded_by===me.id?`<button class="btn light" onclick="delDoc(${r.id})">Delete</button>`:''}</div>`).join(''):emptyState('No documents uploaded yet.'));
+ if(me.role!=='student'){const classOpts=me.role==='admin'
+   ?'<option value="">All Classes (school-wide)</option>'+classes.map(c=>`<option value="${c.id}">Class ${esc(c.name)}-${esc(c.section)}</option>`).join('')
+   :classes.filter(c=>c.id===me.class_id).map(c=>`<option value="${c.id}">Class ${esc(c.name)}-${esc(c.section)} (my class)</option>`).join('');
+  h+=`<h4>Upload Document (PDF / Photo, max 10MB)</h4>
+  <input id="dt" placeholder="Title e.g. Class 10 Datesheet">
+  <select id="dc"><option value="syllabus">Syllabus</option><option value="datesheet">Datesheet</option><option value="notice">Notice</option><option value="other">Other</option></select>
+  <select id="dcl">${classOpts}</select>
+  <input id="df" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+  <button class="btn" onclick="uploadDoc()">Upload</button>`}
+ $('view').innerHTML=h}
+async function uploadDoc(){const f=$('df').files[0];if(!f)return toast('File choose karo','error');
+ if(f.size>10*1024*1024)return toast('File 10MB se badi hai','error');
+ if(!$('dt').value.trim())return toast('Title likho','error');
+ const data=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(f)});
+ try{await api('/api/documents',{method:'POST',body:{title:$('dt').value,category:$('dc').value,class_id:$('dcl').value===''?null:+$('dcl').value,filename:f.name,data_base64:data}});
+ toast('Document uploaded');documents()}catch(e){toast(e.message,'error')}}
+async function delDoc(id){if(!confirm('Delete this document?'))return;await api('/api/documents/'+id,{method:'DELETE'});toast('Document deleted');documents()}
 async function teachers(){const rows=await api('/api/teachers');$('view').innerHTML='<h3>Teachers</h3><table><tr><th>Name</th><th>Username</th><th>Class</th></tr>'+rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.username)}</td><td>${esc(r.class_name||'')}-${esc(r.section||'')}</td></tr>`).join('')+`</table><h4>Add Teacher</h4><input id="tn" placeholder="Name"><input id="tu" placeholder="Username"><input id="tp" placeholder="Password"><select id="tc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><button class="btn" onclick="addTeacher()">Add Teacher</button>`}
 async function addTeacher(){await api('/api/teachers',{method:'POST',body:{name:$('tn').value,username:$('tu').value,password:$('tp').value,class_id:+$('tc').value}});classes=await api('/api/classes');toast('Teacher added');teachers()}
 async function classesView(){$('view').innerHTML='<h3>Classes</h3>'+classes.map(c=>`<div class="card" style="margin:8px 0">Class ${esc(c.name)}-${esc(c.section)} • Teacher: ${esc(c.teacher_name||'Not assigned')}</div>`).join('')+`<input id="cn" placeholder="Class e.g. 11"><input id="cs" placeholder="Section e.g. A"><button class="btn" onclick="addClass()">Add Class</button>`}
