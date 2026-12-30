@@ -148,7 +148,7 @@ contact:['Contact — S.S.S. Inter College','Contact S.S.S. Inter College, Daha 
 dashboard:['Dashboard — S.S.S. Inter College','Your school dashboard.'],students:['Students — S.S.S. Inter College','Student list and records.'],
 fees:['Fees — S.S.S. Inter College','Fee details and dues.'],attendance:['Attendance — S.S.S. Inter College','Attendance records.'],
 marks:['Marks — S.S.S. Inter College','Exam marks.'],notices:['Notices — S.S.S. Inter College','School notices.'],
-teachers:['Teachers — S.S.S. Inter College','Teacher accounts.'],classes:['Classes — S.S.S. Inter College','Classes and class teachers.'],
+teachers:['Teachers — S.S.S. Inter College','Teacher accounts.'],accounts:['Accounts — S.S.S. Inter College','All login accounts and password reset.'],classes:['Classes — S.S.S. Inter College','Classes and class teachers.'],
 requests:['Class Access — S.S.S. Inter College','Class access requests and approvals.'],
 documents:['Documents — S.S.S. Inter College','Syllabus, datesheet and notice documents.']};
 function setMeta(key){const m=META[key]||META.home;document.title=m[0];$('metaDesc').content=m[1];
@@ -184,7 +184,7 @@ async function start(){$('landing').style.display='none';$('contactBox').style.d
  if(me.must_change_password){$('app').style.display='none';$('changeBox').style.display='block';scrollTo(0,0);return}
  $('changeBox').style.display='none';$('app').style.display='block';$('welcome').textContent='Welcome, '+me.name;$('role').textContent='Role: '+me.role;
  const tabs=[['dashboard','Dashboard'],['students','Students'],['fees','Fees'],['attendance','Attendance'],['marks','Marks'],['notices','Notices'],['documents','Documents']];
- if(me.role==='admin')tabs.push(['teachers','Teachers'],['classes','Classes'],['requests','Access Requests']);
+ if(me.role==='admin')tabs.push(['teachers','Teachers'],['accounts','Accounts'],['classes','Classes'],['requests','Access Requests']);
  if(me.role==='teacher')tabs.push(['requests','Class Access']);
  // Render tabs FIRST so a slow/failed classes fetch can never leave an empty dashboard
  $('nav').innerHTML=tabs.map(t=>`<button onclick="show('${t[0]}',this)">${t[1]}</button>`).join('');
@@ -196,7 +196,7 @@ function slipHtml(){return credSlips.length?`<div class="slip-box"><b>Login Slip
  <button class="btn gold" onclick="printSlips()">Print Login Slips</button></div>`:''}
 function printSlips(){const w=window.open('','_blank');w.document.write('<title>Login Slips</title><h2>S.S.S. Inter College — Login Slips</h2><p>First login par password change compulsory hai.</p><table border="1" cellspacing="0" cellpadding="8"><tr><th>Name</th><th>Username</th><th>Temporary Password</th></tr>'
  +credSlips.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.username)}</td><td><b>${esc(c.temporary_password)}</b></td></tr>`).join('')+'</table>');w.document.close();w.print()}
-function show(v,btn){setMeta(v);skeleton();[...$('nav').children].forEach(b=>b.classList.remove('on'));if(btn)btn.classList.add('on');({dashboard,students,fees,attendance,marks,notices,documents,teachers,classes:classesView,requests}[v]||dashboard)()}
+function show(v,btn){setMeta(v);skeleton();[...$('nav').children].forEach(b=>b.classList.remove('on'));if(btn)btn.classList.add('on');({dashboard,students,fees,attendance,marks,notices,documents,teachers,accounts,classes:classesView,requests}[v]||dashboard)()}
 async function dashboard(){const d=await api('/api/dashboard');const labels={students:'Students',teachers:'Teachers',classes:'Classes',feesDue:'Fees Due',pendingRequests:'Pending Requests'};
  $('view').innerHTML='<div class="grid">'+Object.entries(d).map(([k,v])=>`<div class="stat"><b>${esc(k==='feesDue'?'₹'+Number(v||0).toLocaleString('en-IN'):typeof v==='object'?JSON.stringify(v):v)}</b><span>${esc(labels[k]||k)}</span></div>`).join('')+'</div>'
  +(me.role==='admin'&&!d.classes?emptyState('No data yet. Start from the Classes tab, then add teachers and students.'):'' )}
@@ -245,11 +245,29 @@ async function uploadDoc(){const f=$('df').files[0];if(!f)return toast('File cho
  try{await api('/api/documents',{method:'POST',body:{title:$('dt').value,category:$('dc').value,class_id:$('dcl').value===''?null:+$('dcl').value,filename:f.name,data_base64:data}});
  toast('Document uploaded');documents()}catch(e){toast(e.message,'error')}}
 async function delDoc(id){if(!confirm('Delete this document?'))return;await api('/api/documents/'+id,{method:'DELETE'});toast('Document deleted');documents()}
+let accountRows=[];
+async function accounts(){accountRows=await api('/api/accounts');
+ $('view').innerHTML='<h3>Accounts</h3>'+slipHtml()
+ +'<p><small>All login accounts in one place. Passwords are stored securely (hashed), so the original password cannot be shown. If someone forgets it, use Reset — a new temporary password will be shown once, and they must change it at next login.</small></p>'
+ +'<input id="accSearch" placeholder="Search name, username, class or phone" oninput="renderAccounts()">'
+ +'<div id="accList"></div>';renderAccounts()}
+function renderAccounts(){const q=($('accSearch')?.value||'').toLowerCase();
+ const rows=accountRows.filter(r=>!q||[r.name,r.username,r.role,r.class_name,r.section,r.phone,r.roll_no].join(' ').toLowerCase().includes(q));
+ const roleLabel=r=>r.role==='admin'?'Principal':r.role==='teacher'?'Teacher':'Student / Parent';
+ const classLabel=r=>r.class_name?('Class '+r.class_name+(r.section?'-'+r.section:'')):'—';
+ $('accList').innerHTML=rows.length?'<table><tr><th>Name</th><th>Username</th><th>Role</th><th>Class</th><th>Phone</th><th>Password</th><th></th></tr>'
+ +rows.map(r=>`<tr><td>${esc(r.name)}${r.roll_no?'<br><small>Roll '+esc(r.roll_no)+'</small>':''}</td><td>${esc(r.username)}</td><td>${roleLabel(r)}</td><td>${esc(classLabel(r))}</td><td>${r.phone?'<a href="tel:'+esc(r.phone)+'">'+esc(r.phone)+'</a>':'—'}</td><td>${r.must_change_password?'Change pending':'Changed'}</td><td>${r.role==='admin'?'<small>Principal (you)</small>':`<button class="btn light" onclick="resetAccountPw(${r.id})">Reset Password</button>`}</td></tr>`).join('')+'</table>'
+ :emptyState(accountRows.length?'No account matches your search.':'No accounts yet. Add teachers and students first.')}
+async function resetAccountPw(id){const r=accountRows.find(x=>x.id===id);if(!r)return;
+ if(!confirm(r.name+' ('+r.username+') ka naya temporary password generate karein? Purana password aur login sessions band ho jayenge.'))return;
+ try{const d=await api('/api/accounts/'+id+'/reset-password',{method:'POST'});
+  credSlips.push({name:d.name,username:d.username,temporary_password:d.temporary_password});
+  toast('Naya temporary password ready — ek baar dikhega, print kar lo');accounts()}catch(e){toast(e.message,'error')}}
 async function teachers(){const rows=await api('/api/teachers');$('view').innerHTML='<h3>Teachers</h3>'+slipHtml()+(rows.length?'<table><tr><th>Name</th><th>Username</th><th>Class</th><th>Password</th><th></th></tr>':'')
  +rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.username)}</td><td>${esc(r.class_name||'')}-${esc(r.section||'')}</td><td>${r.must_change_password?'Change pending':'Changed'}</td><td><button class="btn light" onclick="resetTeacherPw(${r.id},'${esc(r.name)}')">Reset Password</button></td></tr>`).join('')+(rows.length?'</table>':emptyState('No teachers added yet. Add the first teacher below.'))+`
- <h4>Add Teacher (login auto-generate hoga)</h4><input id="tn" placeholder="Teacher full name"><select id="tc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><button class="btn" onclick="addTeacher()">Add Teacher + Generate Login</button>
+ <h4>Add Teacher (login auto-generate hoga)</h4><input id="tn" placeholder="Teacher full name"><input id="tph" placeholder="Phone"><select id="tc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><button class="btn" onclick="addTeacher()">Add Teacher + Generate Login</button>
  <p><small>Har teacher ka alag random temporary password — sirf ek baar dikhega, print kar lena. First login par change compulsory.</small></p>`}
-async function addTeacher(){try{const d=await api('/api/teachers',{method:'POST',body:{name:$('tn').value,class_id:+$('tc').value}});
+async function addTeacher(){try{const d=await api('/api/teachers',{method:'POST',body:{name:$('tn').value,class_id:+$('tc').value,phone:$('tph').value}});
  credSlips.push({name:$('tn').value,username:d.username,temporary_password:d.temporary_password});classes=await api('/api/classes');toast('Teacher added — login slip print kar lo');teachers()}catch(e){toast(e.message,'error')}}
 async function resetTeacherPw(id,name){if(!confirm(name+' ka naya temporary password generate karein? Purana password band ho jayega.'))return;
  try{const d=await api('/api/teachers/'+id+'/reset-password',{method:'POST'});credSlips.push({name,username:d.username,temporary_password:d.temporary_password});toast('Naya temporary password ready — print kar lo');teachers()}catch(e){toast(e.message,'error')}}
