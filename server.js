@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY,title TEXT,body TEXT,a
 CREATE TABLE IF NOT EXISTS access_requests(id INTEGER PRIMARY KEY,teacher_id INTEGER,class_id INTEGER,reason TEXT,status TEXT DEFAULT 'pending',expires_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,csrf TEXT,expires_at INTEGER);
 CREATE TABLE IF NOT EXISTS contact_messages(id INTEGER PRIMARY KEY,name TEXT,contact TEXT,message TEXT,status TEXT DEFAULT 'queued',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,title TEXT,category TEXT CHECK(category IN('syllabus','datesheet','notice','other')),class_id INTEGER,filename TEXT,mime TEXT,size INTEGER,data_base64 TEXT,uploaded_by INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS conversion_events(event TEXT,page TEXT,day TEXT,count INTEGER DEFAULT 0,PRIMARY KEY(event,page,day));`);
 function hash(p){const s=crypto.randomBytes(16).toString('hex');return s+':'+crypto.scryptSync(p,s,64).toString('hex')}
 function verify(p,h){const[s,x]=h.split(':');return crypto.timingSafeEqual(Buffer.from(x,'hex'),crypto.scryptSync(p,s,64))}
@@ -65,7 +66,8 @@ app.get('/sitemap.xml',(req,res)=>{const o=origin(req),today=new Date().toISOStr
  .send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
   +urls.map(([u,pr])=>`<url><loc>${o}${u}</loc><lastmod>${today}</lastmod><priority>${pr}</priority></url>`).join('\n')+'\n</urlset>\n')});
 app.get('/logo.jpeg',(req,res)=>{res.type('jpeg');res.set('Cache-Control','public,max-age=86400');res.send(Buffer.from(require('./logo-data'),'base64'))});
-app.use(express.json({limit:'200kb'}));
+const jsonSmall=express.json({limit:'200kb'});
+app.use((req,res,next)=>(req.method==='POST'&&req.path==='/api/documents')?next():jsonSmall(req,res,next));
 app.use(express.static(path.join(__dirname,'public'),{index:false,setHeaders:(res,file)=>{
  if(/\.(png|jpe?g|webp|avif|ico)$/.test(file))res.set('Cache-Control','public,max-age=604800');
  else if(/\.(json|js)$/.test(file))res.set('Cache-Control','public,max-age=86400');
@@ -153,6 +155,53 @@ app.post('/api/events',(req,res)=>{const{event,page:pg}=req.body||{};
  db.prepare('INSERT INTO conversion_events(event,page,day,count) VALUES(?,?,date(\'now\'),1) ON CONFLICT(event,page,day) DO UPDATE SET count=count+1')
   .run(event,String(pg||'/').slice(0,80));res.json({ok:true})});
 app.get('/api/events',auth,admin,(req,res)=>res.json(db.prepare('SELECT * FROM conversion_events ORDER BY day DESC,event').all()));
+
+// Documents (syllabus/datesheet/notice PDF or photo): stored base64 in DB so no filesystem needed.
+// CAVEAT: on Vercel the SQLite DB lives in /tmp (ephemeral) — uploads vanish on redeploy/restart until a persistent DB (Neon Postgres) is connected.
+const DOC_MAX=10*1024*1024;
+function docMime(buf){ // magic bytes only, never trust claimed type/extension
+ if(buf.length>4&&buf.subarray(0,5).toString('latin1')==='%PDF-')return'application/pdf';
+ if(buf.length>3&&buf[0]===0xFF&&buf[1]===0xD8&&buf[2]===0xFF)return'image/jpeg';
+ if(buf.length>8&&buf.subarray(0,8).equals(Buffer.from([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A])))return'image/png';
+ return null}
+function docVisible(u,d){if(u.role==='admin')return true;if(d.class_id==null)return true; // school-wide
+ if(u.role==='teacher')return canClass(u,d.class_id);
+ return u.class_id===d.class_id} // student/parent: own class only
+app.post('/api/documents',express.json({limit:'14mb'}),auth,(req,res)=>{
+ const u=req.user;if(u.role==='student')return res.status(403).json({error:'Principal or teacher only'});
+ const{title,category,class_id,filename,data_base64}=req.body||{};
+ if(!title||!data_base64)return res.status(400).json({error:'Title and file required'});
+ if(!['syllabus','datesheet','notice','other'].includes(category))return res.status(400).json({error:'Category must be syllabus, datesheet, notice or other'});
+ let cid=(class_id===null||class_id===''||class_id===undefined)?null:+class_id;
+ if(u.role==='teacher'){if(cid===null)cid=u.class_id;if(cid!==u.class_id)return res.status(403).json({error:'Teacher can upload only for own class'})}
+ if(cid!==null&&!db.prepare('SELECT 1 FROM classes WHERE id=?').get(cid))return res.status(400).json({error:'Class not found'});
+ let buf;try{buf=Buffer.from(String(data_base64).replace(/^data:[^;]+;base64,/,''),'base64')}catch(e){return res.status(400).json({error:'Invalid file data'})}
+ if(!buf.length)return res.status(400).json({error:'Empty file'});
+ if(buf.length>DOC_MAX)return res.status(413).json({error:'File too large, max 10MB'});
+ const mime=docMime(buf);if(!mime)return res.status(400).json({error:'Only PDF, JPG or PNG files allowed'});
+ const ext=mime==='application/pdf'?'pdf':mime==='image/jpeg'?'jpg':'png';
+ const safe=String(filename||title).replace(/[^\w.\- ]+/g,'_').slice(0,80).replace(/\.[^.]*$/,'')+'.'+ext;
+ const id=db.prepare('INSERT INTO documents(title,category,class_id,filename,mime,size,data_base64,uploaded_by) VALUES(?,?,?,?,?,?,?,?)')
+  .run(String(title).slice(0,150),category,cid,safe,mime,buf.length,buf.toString('base64'),u.id).lastInsertRowid;
+ res.json({id,filename:safe,mime,size:buf.length})});
+app.get('/api/documents',auth,(req,res)=>{
+ const rows=db.prepare(`SELECT d.id,d.title,d.category,d.class_id,d.filename,d.mime,d.size,d.uploaded_by,d.created_at,
+  c.name class_name,c.section,u.name uploader_name FROM documents d
+  LEFT JOIN classes c ON c.id=d.class_id LEFT JOIN users u ON u.id=d.uploaded_by ORDER BY d.id DESC`).all();
+ res.json(rows.filter(d=>docVisible(req.user,d)))});
+app.get('/api/documents/:id/download',auth,(req,res)=>{
+ const d=db.prepare('SELECT * FROM documents WHERE id=?').get(+req.params.id);
+ if(!d)return res.status(404).json({error:'Document not found'});
+ if(!docVisible(req.user,d))return res.status(403).json({error:'No access to this document'});
+ res.set({'Content-Type':d.mime,'Content-Length':d.size,'Cache-Control':'private,no-store',
+  'Content-Security-Policy':'sandbox',
+  'Content-Disposition':(req.query.view?'inline':'attachment')+'; filename="'+d.filename.replace(/"/g,'')+'"'});
+ res.send(Buffer.from(d.data_base64,'base64'))});
+app.delete('/api/documents/:id',auth,(req,res)=>{
+ const d=db.prepare('SELECT * FROM documents WHERE id=?').get(+req.params.id);
+ if(!d)return res.status(404).json({error:'Document not found'});
+ if(req.user.role!=='admin'&&d.uploaded_by!==req.user.id)return res.status(403).json({error:'Only principal or uploader can delete'});
+ db.prepare('DELETE FROM documents WHERE id=?').run(d.id);res.json({ok:true})});
 app.use('/api',(req,res)=>res.status(404).json({error:'Not found'}));
 app.get('*',(req,res)=>page(req,res,'404.html',404));
 if(require.main===module)app.listen(PORT,()=>console.log('SSS School App http://localhost:'+PORT));
