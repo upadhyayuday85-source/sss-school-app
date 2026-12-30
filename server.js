@@ -31,12 +31,17 @@ function seed(){if(db.prepare('SELECT COUNT(*) c FROM users').get().c)return;
   db.prepare('INSERT INTO fees(student_id,month,amount,paid_amount,due_date) VALUES(?,?,?,?,?)').run(sid,'December 2026',1500,i%2?1500:500,'2026-12-31');
   db.prepare('INSERT INTO attendance(student_id,date,status,marked_by) VALUES(?,?,?,?)').run(sid,new Date().toISOString().slice(0,10),i%3?'present':'absent',t1);
   [['Hindi',78],['English',84],['Mathematics',72],['Science',88]].forEach(([s,m])=>db.prepare('INSERT INTO marks(student_id,subject,exam,obtained,max_marks) VALUES(?,?,?,?,100)').run(sid,s,'Half Yearly',m-i*2));});
- db.prepare('INSERT INTO notices(title,body,audience) VALUES(?,?,?)').run('Welcome','Welcome to S.S.S. Inter College digital portal.','all');
- db.prepare('INSERT INTO notices(title,body,audience) VALUES(?,?,?)').run('Winter Holidays','School will remain closed for winter holidays as per notice board.','all');}
+}
 seed();
+// School notices (from school site) — inserted once by title, also on already-seeded DBs
+[['Christmas Holiday','School will remain closed on 25/12/2026 for Christmas.'],
+ ['Class 10 & 12 Pre-Board Exams','Class 10 and 12 pre-board examinations will be held from 2 January 2027 to 16 January 2027.'],
+ ['Practical Exams','Practical examinations will be held from 11 January 2027 to 28 January 2027.'],
+ ['Welcome','Welcome to Swami Sukhdevanand Saraswati Inter College, Daha, Bagpat (UP) digital portal. UDISE Code: 09084113734. Admission Helpline: 8865908022.']]
+.forEach(([t,b])=>{if(!db.prepare('SELECT 1 FROM notices WHERE title=?').get(t))db.prepare('INSERT INTO notices(title,body,audience) VALUES(?,?,?)').run(t,b,'all')});
 const fs=require('fs');
 const SITE_URL=(process.env.SITE_URL||'').replace(/\/$/,'');
-const CONTACT_EMAIL=process.env.CONTACT_EMAIL||'';
+const CONTACT_EMAIL=process.env.CONTACT_EMAIL||'sssintercollege2026gmail.com@gmail.com'; // as displayed on school site; looks odd (double gmail) — verify
 const origin=req=>SITE_URL||(req.protocol+'://'+req.get('host'));
 app.set('trust proxy',1);app.disable('x-powered-by');
 // Security headers (item 9) on every response, before static files
@@ -49,7 +54,7 @@ app.use((req,res,next)=>{res.set({
  if(req.secure||req.get('x-forwarded-proto')==='https')res.set('Strict-Transport-Security','max-age=31536000; includeSubDomains');
  next()});
 function page(req,res,file,status=200){let html=fs.readFileSync(path.join(__dirname,'public',file),'utf8');
- html=html.replaceAll('__SITE_URL__',origin(req)).replaceAll('__CONTACT_EMAIL__',CONTACT_EMAIL);
+ html=html.replaceAll('__SITE_URL__',origin(req));
  res.status(status).type('html').set('Cache-Control','no-cache').send(html)}
 app.get(['/', '/index.html','/login','/contact'],(req,res)=>page(req,res,'index.html'));
 app.get('/robots.txt',(req,res)=>res.type('text').set('Cache-Control','public,max-age=86400')
