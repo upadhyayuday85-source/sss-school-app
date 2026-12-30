@@ -17,6 +17,35 @@ CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,title TEXT,category 
 CREATE TABLE IF NOT EXISTS conversion_events(event TEXT,page TEXT,day TEXT,count INTEGER DEFAULT 0,PRIMARY KEY(event,page,day));`);
 function hash(p){const s=crypto.randomBytes(16).toString('hex');return s+':'+crypto.scryptSync(p,s,64).toString('hex')}
 function verify(p,h){const[s,x]=h.split(':');return crypto.timingSafeEqual(Buffer.from(x,'hex'),crypto.scryptSync(p,s,64))}
+// Migration: must_change_password for existing DBs
+const userCols=db.prepare("PRAGMA table_info(users)").all().map(c=>c.name);
+if(!userCols.includes('must_change_password'))db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0');
+if(!userCols.includes('session_version'))db.exec('ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 0');
+// Stateless signed sessions: Vercel serverless instances each have their own /tmp SQLite DB,
+// so DB-stored sessions vanish between instances (login lost on reload, tabs never render).
+// A signed cookie survives across instances. Set SESSION_SECRET in Vercel env for real use;
+// the fallback only keeps the demo working and must be replaced before real school data.
+const SESSION_SECRET=process.env.SESSION_SECRET||'sss-demo-secret-set-SESSION_SECRET-in-vercel-env';
+const b64=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+const sign=x=>crypto.createHmac('sha256',SESSION_SECRET).update(x).digest('base64url');
+function issueSession(res,u){const payload=b64({uid:u.id,sv:u.session_version||0,exp:Date.now()+7*864e5,nonce:crypto.randomBytes(8).toString('hex')});
+ const token=payload+'.'+sign(payload);
+ res.set('Set-Cookie',`sid=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=604800${process.env.NODE_ENV==='production'||process.env.VERCEL?'; Secure':''}`);
+ return sign('csrf:'+token)}
+function readSession(req){const m=(req.headers.cookie||'').match(/sid=([A-Za-z0-9_\-.]+)/);if(!m)return null;
+ const[payload,sig]=m[1].split('.');if(!payload||!sig)return null;
+ const expected=sign(payload);if(sig.length!==expected.length||!crypto.timingSafeEqual(Buffer.from(sig),Buffer.from(expected)))return null;
+ let d;try{d=JSON.parse(Buffer.from(payload,'base64url').toString())}catch(e){return null}
+ if(!d.uid||d.exp<Date.now())return null;return{...d,csrf:sign('csrf:'+m[1])}}
+// Unique random temporary password per student (unambiguous chars, shown once, never stored in plain text)
+function tempPassword(){const chars='ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+ return Array.from(crypto.randomBytes(10),b=>chars[b%chars.length]).join('')}
+// Username from full name + roll, made unique with a counter suffix if needed
+function makeUsername(name,roll){const base=String(name).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'.').replace(/^\.+|\.+$/g,'')||'student';
+ const rollPart=String(roll||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+ let candidate=rollPart?base+'.'+rollPart:base,n=2;
+ while(db.prepare('SELECT 1 FROM users WHERE username=?').get(candidate))candidate=(rollPart?base+'.'+rollPart:base)+'.'+(n++);
+ return candidate}
 function seed(){if(db.prepare('SELECT COUNT(*) c FROM users').get().c)return;
  const insC=db.prepare('INSERT INTO classes(name,section) VALUES(?,?)');const c10=insC.run('10','A').lastInsertRowid,c9=insC.run('9','A').lastInsertRowid,c12=insC.run('12','Science').lastInsertRowid;
  const insU=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,phone) VALUES(?,?,?,?,?,?)');
@@ -73,11 +102,14 @@ app.use(express.static(path.join(__dirname,'public'),{index:false,setHeaders:(re
  else if(/\.(json|js)$/.test(file))res.set('Cache-Control','public,max-age=86400');
  else res.set('Cache-Control','no-cache')}}));
 const attempts=new Map();
-function auth(req,res,next){const m=(req.headers.cookie||'').match(/sid=([a-f0-9]+)/);if(!m)return res.status(401).json({error:'Login required'});
- const th=crypto.createHash('sha256').update(m[1]).digest('hex');const s=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(th,Date.now());
- if(!s)return res.status(401).json({error:'Session expired'});
+function auth(req,res,next){const s=readSession(req);if(!s)return res.status(401).json({error:'Login required'});
  if(req.method!=='GET'&&req.headers['x-csrf-token']!==s.csrf)return res.status(403).json({error:'Invalid CSRF token'});
- req.user=db.prepare('SELECT id,username,role,name,class_id,student_id FROM users WHERE id=? AND active=1').get(s.user_id);req.csrf=s.csrf;next()}
+ req.user=db.prepare('SELECT id,username,role,name,class_id,student_id,must_change_password,session_version FROM users WHERE id=? AND active=1').get(s.uid);
+ if(!req.user||(req.user.session_version||0)!==s.sv)return res.status(401).json({error:'Session expired'});
+ req.csrf=s.csrf;
+ if(req.user.must_change_password&&!['/api/change-password','/api/logout','/api/me'].includes(req.path))
+  return res.status(403).json({error:'Please change your temporary password first',must_change_password:true});
+ next()}
 const admin=(req,res,next)=>req.user.role==='admin'?next():res.status(403).json({error:'Principal only'});
 function canClass(u,cid){cid=+cid;if(u.role==='admin')return true;if(u.role==='teacher'){if(u.class_id===cid)return true;
  return !!db.prepare("SELECT 1 FROM access_requests WHERE teacher_id=? AND class_id=? AND status='approved' AND expires_at>datetime('now')").get(u.id,cid)}return false}
@@ -89,12 +121,21 @@ app.post('/api/login',(req,res)=>{const{username,password}=req.body||{};const ke
  if(a.n>=8&&Date.now()-a.t<900000)return res.status(429).json({error:'Too many attempts, try later'});
  const u=db.prepare('SELECT * FROM users WHERE username=? AND active=1').get(String(username||''));
  if(!u||!verify(String(password||''),u.password_hash)){attempts.set(key,{n:a.n+1,t:a.t});return res.status(401).json({error:'Wrong username or password'})}
- attempts.delete(key);const token=crypto.randomBytes(32).toString('hex'),csrf=crypto.randomBytes(24).toString('hex');
- db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(crypto.createHash('sha256').update(token).digest('hex'),u.id,csrf,Date.now()+7*864e5);
- res.set('Set-Cookie',`sid=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=604800${process.env.NODE_ENV==='production'?'; Secure':''}`);
- res.json({user:{id:u.id,username:u.username,role:u.role,name:u.name,class_id:u.class_id,student_id:u.student_id},csrf})});
-app.post('/api/logout',auth,(req,res)=>{const m=req.headers.cookie.match(/sid=([a-f0-9]+)/);db.prepare('DELETE FROM sessions WHERE token_hash=?').run(crypto.createHash('sha256').update(m[1]).digest('hex'));res.set('Set-Cookie','sid=; HttpOnly; Path=/; Max-Age=0');res.json({ok:true})});
-app.get('/api/me',auth,(req,res)=>res.json({user:req.user,csrf:req.csrf}));
+ attempts.delete(key);const csrf=issueSession(res,u);
+ res.json({user:{id:u.id,username:u.username,role:u.role,name:u.name,class_id:u.class_id,student_id:u.student_id,must_change_password:!!u.must_change_password},csrf})});
+app.post('/api/logout',auth,(req,res)=>{res.set('Set-Cookie','sid=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');res.json({ok:true})});
+app.post('/api/change-password',auth,(req,res)=>{const{current_password,new_password,confirm_password}=req.body||{};
+ const u=db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+ if(!current_password||!verify(String(current_password),u.password_hash))return res.status(401).json({error:'Current password is wrong'});
+ const np=String(new_password||'');
+ if(np.length<8)return res.status(400).json({error:'New password must be at least 8 characters'});
+ if(!/[A-Za-z]/.test(np)||!/[0-9]/.test(np))return res.status(400).json({error:'New password must contain letters and numbers'});
+ if(np===String(current_password))return res.status(400).json({error:'New password cannot be the same as temporary password'});
+ if(confirm_password!==undefined&&np!==String(confirm_password))return res.status(400).json({error:'Passwords do not match'});
+ db.prepare('UPDATE users SET password_hash=?,must_change_password=0,session_version=COALESCE(session_version,0)+1 WHERE id=?').run(hash(np),u.id);
+ const fresh=db.prepare('SELECT * FROM users WHERE id=?').get(u.id);const csrf=issueSession(res,fresh); // other sessions invalidated by version bump
+ res.json({ok:true,must_change_password:false,csrf})});
+app.get('/api/me',auth,(req,res)=>res.json({user:{...req.user,must_change_password:!!req.user.must_change_password},csrf:req.csrf}));
 app.get('/api/dashboard',auth,(req,res)=>{const u=req.user;let q='';
  if(u.role==='admin')return res.json({students:db.prepare('SELECT COUNT(*) c FROM students').get().c,teachers:db.prepare("SELECT COUNT(*) c FROM users WHERE role='teacher'").get().c,classes:db.prepare('SELECT COUNT(*) c FROM classes').get().c,feesDue:db.prepare('SELECT COALESCE(SUM(amount-paid_amount),0) c FROM fees').get().c,pendingRequests:db.prepare("SELECT COUNT(*) c FROM access_requests WHERE status='pending'").get().c});
  if(u.role==='teacher')return res.json({students:db.prepare('SELECT COUNT(*) c FROM students WHERE class_id=?').get(u.class_id).c,myClass:db.prepare('SELECT * FROM classes WHERE id=?').get(u.class_id)});
@@ -102,18 +143,38 @@ app.get('/api/dashboard',auth,(req,res)=>{const u=req.user;let q='';
 app.get('/api/classes',auth,(req,res)=>{let rows=db.prepare('SELECT c.*,u.name teacher_name FROM classes c LEFT JOIN users u ON u.id=c.class_teacher_id ORDER BY c.id').all();
  if(req.user.role==='teacher')rows=rows.map(r=>({...r,accessible:canClass(req.user,r.id)}));res.json(rows)});
 app.post('/api/classes',auth,admin,(req,res)=>{const{name,section}=req.body;if(!name)return res.status(400).json({error:'Class name required'});res.json({id:db.prepare('INSERT INTO classes(name,section) VALUES(?,?)').run(name,section||'').lastInsertRowid})});
-app.get('/api/students',auth,(req,res)=>{const u=req.user;if(u.role==='student')return res.json(db.prepare('SELECT s.*,c.name class_name,c.section FROM students s JOIN classes c ON c.id=s.class_id WHERE s.id=?').all(u.student_id));
+app.get('/api/students',auth,(req,res)=>{const u=req.user;if(u.role==='student')return res.json(db.prepare('SELECT s.*,c.name class_name,c.section,u.username,u.must_change_password FROM students s JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id WHERE s.id=?').all(u.student_id));
  const cid=req.query.class_id;if(cid&&!canClass(u,cid))return res.status(403).json({error:'No access to this class'});
- let rows=db.prepare('SELECT s.*,c.name class_name,c.section FROM students s JOIN classes c ON c.id=s.class_id ORDER BY s.class_id,s.roll_no').all();
+ let rows=db.prepare('SELECT s.*,c.name class_name,c.section,u.username,u.must_change_password FROM students s JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id ORDER BY s.class_id,s.roll_no').all();
  if(u.role==='teacher')rows=rows.filter(r=>canClass(u,r.class_id));if(cid)rows=rows.filter(r=>r.class_id==cid);res.json(rows)});
-app.post('/api/students',auth,admin,(req,res)=>{const{name,roll_no,class_id,parent_name,phone,username,password}=req.body;if(!name||!class_id)return res.status(400).json({error:'Name and class required'});
+app.post('/api/students',auth,admin,(req,res)=>{const{name,roll_no,class_id,parent_name,phone}=req.body;if(!name||!class_id)return res.status(400).json({error:'Name and class required'});
+ if(!db.prepare('SELECT 1 FROM classes WHERE id=?').get(class_id))return res.status(400).json({error:'Class not found'});
  const sid=db.prepare('INSERT INTO students(name,roll_no,class_id,parent_name,phone) VALUES(?,?,?,?,?)').run(name,roll_no||'',class_id,parent_name||'',phone||'').lastInsertRowid;
- if(username&&password){const uid=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,student_id) VALUES(?,?,?,?,?,?)').run(username,hash(password),'student',name,class_id,sid).lastInsertRowid;db.prepare('UPDATE students SET user_id=? WHERE id=?').run(uid,sid)}
- res.json({id:sid})});
-app.get('/api/teachers',auth,admin,(req,res)=>res.json(db.prepare("SELECT u.id,u.username,u.name,u.class_id,c.name class_name,c.section FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.role='teacher'").all()));
-app.post('/api/teachers',auth,admin,(req,res)=>{const{name,username,password,class_id}=req.body;if(!name||!username||!password)return res.status(400).json({error:'Name, username, password required'});
- try{const id=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id) VALUES(?,?,?,?,?)').run(username,hash(password),'teacher',name,class_id||null).lastInsertRowid;
- if(class_id)db.prepare('UPDATE classes SET class_teacher_id=? WHERE id=?').run(id,class_id);res.json({id})}catch(e){res.status(400).json({error:'Username already exists'})}});
+ const username=makeUsername(name,roll_no),temporary_password=tempPassword();
+ const uid=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,student_id,must_change_password) VALUES(?,?,?,?,?,?,1)').run(username,hash(temporary_password),'student',name,class_id,sid).lastInsertRowid;
+ db.prepare('UPDATE students SET user_id=? WHERE id=?').run(uid,sid);
+ // temporary_password is returned only here, once — principal prints/hands it to the student
+ res.json({id:sid,username,temporary_password,must_change_password:true})});
+// Principal can issue a fresh temporary password if the slip is lost (old password + sessions stop working)
+app.post('/api/students/:id/reset-password',auth,admin,(req,res)=>{
+ const st=db.prepare('SELECT * FROM students WHERE id=?').get(+req.params.id);
+ if(!st||!st.user_id)return res.status(404).json({error:'Student login not found'});
+ const temporary_password=tempPassword();
+ db.prepare('UPDATE users SET password_hash=?,must_change_password=1,session_version=COALESCE(session_version,0)+1 WHERE id=?').run(hash(temporary_password),st.user_id);
+ const u=db.prepare('SELECT username FROM users WHERE id=?').get(st.user_id);
+ res.json({id:st.id,username:u.username,temporary_password,must_change_password:true})});
+app.get('/api/teachers',auth,admin,(req,res)=>res.json(db.prepare("SELECT u.id,u.username,u.name,u.class_id,u.must_change_password,c.name class_name,c.section FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.role='teacher'").all()));
+app.post('/api/teachers',auth,admin,(req,res)=>{const{name,class_id,phone}=req.body;if(!name)return res.status(400).json({error:'Name required'});
+ const username=makeUsername(name,'teacher'),temporary_password=tempPassword();
+ const id=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,phone,must_change_password) VALUES(?,?,?,?,?,?,1)').run(username,hash(temporary_password),'teacher',name,class_id||null,phone||'').lastInsertRowid;
+ if(class_id)db.prepare('UPDATE classes SET class_teacher_id=? WHERE id=?').run(id,class_id);
+ res.json({id,username,temporary_password,must_change_password:true})});
+app.post('/api/teachers/:id/reset-password',auth,admin,(req,res)=>{
+ const u=db.prepare("SELECT * FROM users WHERE id=? AND role='teacher'").get(+req.params.id);
+ if(!u)return res.status(404).json({error:'Teacher not found'});
+ const temporary_password=tempPassword();
+ db.prepare('UPDATE users SET password_hash=?,must_change_password=1,session_version=COALESCE(session_version,0)+1 WHERE id=?').run(hash(temporary_password),u.id);
+ res.json({id:u.id,username:u.username,temporary_password,must_change_password:true})});
 app.get('/api/students/:id/fees',auth,studentGuard,(req,res)=>res.json(db.prepare('SELECT * FROM fees WHERE student_id=? ORDER BY id DESC').all(req.params.id)));
 app.post('/api/fees',auth,admin,(req,res)=>{const{student_id,month,amount,paid_amount,due_date}=req.body;res.json({id:db.prepare('INSERT INTO fees(student_id,month,amount,paid_amount,due_date) VALUES(?,?,?,?,?)').run(student_id,month,amount,paid_amount||0,due_date||'').lastInsertRowid})});
 app.put('/api/fees/:id/pay',auth,admin,(req,res)=>{db.prepare('UPDATE fees SET paid_amount=? WHERE id=?').run(req.body.paid_amount,req.params.id);res.json({ok:true})});
