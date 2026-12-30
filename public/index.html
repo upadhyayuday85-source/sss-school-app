@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>S.S.S. Inter College, Daha (Baghpat)</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#7a1020">
+<style>*{box-sizing:border-box}body{margin:0;font-family:system-ui,Arial;background:#fff8ec;color:#24160f}header{background:linear-gradient(135deg,#7a1020,#b8860b);color:#fff;padding:14px 5%;display:flex;justify-content:space-between;align-items:center}header b{font-size:18px}.btn{background:#7a1020;color:#fff;border:0;padding:12px 20px;border-radius:10px;cursor:pointer;font-weight:700}.btn.gold{background:#f2b705;color:#3a2400}.btn.light{background:#fff;color:#7a1020}
+.hero{text-align:center;padding:36px 5% 28px}.hero img{width:190px;height:190px;object-fit:contain;background:#fff;border-radius:24px;padding:8px;box-shadow:0 10px 30px #0002}h1{margin:14px 0 4px;font-size:clamp(28px,5vw,46px);color:#7a1020}.sub{color:#6b5540;font-size:18px}.actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:22px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;padding:10px 5% 36px}.card{background:#fff;border-radius:16px;padding:18px;box-shadow:0 4px 18px #0001}.card h3{color:#7a1020;margin:6px 0}
+#loginBox,#app{display:none;max-width:1050px;margin:24px auto;padding:0 16px}.panel{background:#fff;border-radius:16px;padding:20px;box-shadow:0 4px 18px #0001;margin-bottom:16px}
+input,select,textarea{width:100%;padding:11px;margin:6px 0 12px;border:1px solid #ddd;border-radius:9px}label{font-weight:600;font-size:14px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}nav button{padding:9px 14px;border-radius:99px;border:1px solid #7a1020;background:#fff;color:#7a1020;cursor:pointer}nav button.on{background:#7a1020;color:#fff}
+table{width:100%;border-collapse:collapse}td,th{padding:9px;border-bottom:1px solid #eee;text-align:left}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}.stat{background:#fff3d6;border-radius:14px;padding:16px}.stat b{font-size:28px;color:#7a1020}.err{color:#b00020}.ok{color:green}footer{text-align:center;padding:22px;color:#777}
+@media(max-width:600px){.hero img{width:150px;height:150px}table{font-size:13px}}</style></head><body>
+<header><b>S.S.S. Inter College</b><span>Daha (Baghpat)</span></header>
+<section id="landing"><div class="hero"><img src="/logo.jpeg" alt="School Logo"><h1>S.S.S. Inter College</h1><div class="sub">Daha (Baghpat) • विद्या ददाति विनयं</div>
+<p>Students, teachers, fees, attendance, marks and notices — all school data in one secure app.</p>
+<div class="actions"><button class="btn gold" onclick="downloadApp()">⬇ Download App</button><button class="btn" onclick="showLogin()">Login</button></div>
+<p id="dlMsg"></p></div>
+<div class="cards"><div class="card"><h3>👨‍💼 Principal</h3>Full school data and approvals.</div><div class="card"><h3>👩‍🏫 Teachers</h3>Only their class. Other class access by principal approval for limited time.</div><div class="card"><h3>🎓 Students / Parents</h3>Username & password login. See only own fees, attendance and marks.</div><div class="card"><h3>🔒 Secure</h3>Role-wise access checked on server.</div></div></section>
+
+<section id="loginBox"><div class="panel" style="max-width:420px;margin:auto"><h2>Login</h2><label>Username</label><input id="username" autocomplete="username"><label>Password</label><input id="password" type="password" autocomplete="current-password"><button class="btn" style="width:100%" onclick="login()">Login</button><p class="err" id="loginErr"></p><p><small>Demo: principal/admin123 • teacher1/teacher123 • student1/student123</small></p></div></section>
+
+<section id="app"><div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><div><h2 id="welcome"></h2><span id="role"></span></div><button class="btn light" onclick="logout()">Logout</button></div>
+<nav id="nav"></nav><div id="view"></div></div></section>
+<footer>S.S.S. Inter College, Daha (Baghpat)</footer>
+<script>
+let me=null,csrf='',classes=[];
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function downloadApp(){$('dlMsg').innerHTML='App APK coming soon. Abhi website se login karke use karo — phone me browser menu se <b>Add to Home Screen</b> bhi kar sakte ho.'}
+function showLogin(){$('landing').style.display='none';$('loginBox').style.display='block';scrollTo(0,0)}
+async function api(url,opt={}){opt.headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(opt.headers||{})};if(opt.body)opt.body=JSON.stringify(opt.body);const r=await fetch(url,opt);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error');return d}
+async function login(){try{const d=await api('/api/login',{method:'POST',body:{username:$('username').value,password:$('password').value}});me=d.user;csrf=d.csrf;start()}catch(e){$('loginErr').textContent=e.message}}
+async function logout(){await api('/api/logout',{method:'POST'});location.reload()}
+async function start(){$('landing').style.display='none';$('loginBox').style.display='none';$('app').style.display='block';$('welcome').textContent='Welcome, '+me.name;$('role').textContent='Role: '+me.role;classes=await api('/api/classes');
+ const tabs=[['dashboard','Dashboard'],['students','Students'],['fees','Fees'],['attendance','Attendance'],['marks','Marks'],['notices','Notices']];
+ if(me.role==='admin')tabs.push(['teachers','Teachers'],['classes','Classes'],['requests','Access Requests']);
+ if(me.role==='teacher')tabs.push(['requests','Class Access']);
+ $('nav').innerHTML=tabs.map(t=>`<button onclick="show('${t[0]}',this)">${t[1]}</button>`).join('');show('dashboard',$('nav').firstChild)}
+function show(v,btn){[...$('nav').children].forEach(b=>b.classList.remove('on'));if(btn)btn.classList.add('on');({dashboard,students,fees,attendance,marks,notices,teachers,classes:classesView,requests}[v]||dashboard)()}
+async function dashboard(){const d=await api('/api/dashboard');$('view').innerHTML='<div class="grid">'+Object.entries(d).map(([k,v])=>`<div class="stat"><b>${esc(typeof v==='object'?JSON.stringify(v):v)}</b><br>${esc(k)}</div>`).join('')+'</div>'}
+async function students(){const rows=await api('/api/students');let h='<h3>Students</h3><table><tr><th>Roll</th><th>Name</th><th>Class</th><th>Parent</th><th>Phone</th></tr>'+rows.map(r=>`<tr><td>${esc(r.roll_no)}</td><td>${esc(r.name)}</td><td>${esc(r.class_name)}-${esc(r.section)}</td><td>${esc(r.parent_name)}</td><td>${esc(r.phone)}</td></tr>`).join('')+'</table>';
+ if(me.role==='admin')h+=`<h4>Add Student + Parent Login</h4><input id="sn" placeholder="Student name"><input id="sr" placeholder="Roll no"><select id="sc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><input id="sp" placeholder="Parent name"><input id="su" placeholder="Username for parent"><input id="spw" placeholder="Password"><button class="btn" onclick="addStudent()">Add Student</button>`;
+ $('view').innerHTML=h}
+async function addStudent(){await api('/api/students',{method:'POST',body:{name:$('sn').value,roll_no:$('sr').value,class_id:+$('sc').value,parent_name:$('sp').value,username:$('su').value,password:$('spw').value}});students()}
+async function myStudentId(){if(me.role==='student')return me.student_id;const rows=await api('/api/students');return rows[0]?.id}
+async function fees(){const sid=await myStudentId();if(!sid)return $('view').innerHTML='No student';const rows=await api('/api/students/'+sid+'/fees');
+ $('view').innerHTML='<h3>Fees</h3><table><tr><th>Month</th><th>Total</th><th>Paid</th><th>Due</th></tr>'+rows.map(r=>`<tr><td>${esc(r.month)}</td><td>₹${r.amount}</td><td>₹${r.paid_amount}</td><td>₹${r.amount-r.paid_amount}</td></tr>`).join('')+'</table>'+(me.role!=='student'?'<p><small>Showing first accessible student. Full fee entry from Principal account via API/admin tools.</small></p>':'')}
+async function attendance(){const sid=await myStudentId();const rows=sid?await api('/api/students/'+sid+'/attendance'):[];
+ let h='<h3>Attendance</h3><table><tr><th>Date</th><th>Status</th></tr>'+rows.map(r=>`<tr><td>${esc(r.date)}</td><td>${esc(r.status)}</td></tr>`).join('')+'</table>';
+ if(me.role!=='student'){const st=await api('/api/students');h+=`<h4>Mark Today</h4>`+st.map(s=>`<label style="display:block"><input type="checkbox" class="att" value="${s.id}" checked style="width:auto"> ${esc(s.name)} (${esc(s.class_name)}-${esc(s.section)}) Present</label>`).join('')+`<button class="btn" onclick="markAtt()">Save Attendance</button>`}
+ $('view').innerHTML=h}
+async function markAtt(){const all=await api('/api/students');const present=new Set([...document.querySelectorAll('.att:checked')].map(x=>+x.value));
+ await api('/api/attendance',{method:'POST',body:{date:new Date().toISOString().slice(0,10),records:all.map(s=>({student_id:s.id,status:present.has(s.id)?'present':'absent'}))}});alert('Attendance saved')}
+async function marks(){const sid=await myStudentId();const rows=sid?await api('/api/students/'+sid+'/marks'):[];
+ $('view').innerHTML='<h3>Marks</h3><table><tr><th>Exam</th><th>Subject</th><th>Marks</th></tr>'+rows.map(r=>`<tr><td>${esc(r.exam)}</td><td>${esc(r.subject)}</td><td>${r.obtained}/${r.max_marks}</td></tr>`).join('')+'</table>'}
+async function notices(){const rows=await api('/api/notices');let h='<h3>Notices</h3>'+rows.map(r=>`<div class="card" style="margin:10px 0"><b>${esc(r.title)}</b><p>${esc(r.body)}</p></div>`).join('');
+ if(me.role!=='student')h+=`<input id="nt" placeholder="Notice title"><textarea id="nb" placeholder="Notice"></textarea><button class="btn" onclick="addNotice()">Post Notice</button>`;$('view').innerHTML=h}
+async function addNotice(){await api('/api/notices',{method:'POST',body:{title:$('nt').value,body:$('nb').value}});notices()}
+async function teachers(){const rows=await api('/api/teachers');$('view').innerHTML='<h3>Teachers</h3><table><tr><th>Name</th><th>Username</th><th>Class</th></tr>'+rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.username)}</td><td>${esc(r.class_name||'')}-${esc(r.section||'')}</td></tr>`).join('')+`</table><h4>Add Teacher</h4><input id="tn" placeholder="Name"><input id="tu" placeholder="Username"><input id="tp" placeholder="Password"><select id="tc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><button class="btn" onclick="addTeacher()">Add Teacher</button>`}
+async function addTeacher(){await api('/api/teachers',{method:'POST',body:{name:$('tn').value,username:$('tu').value,password:$('tp').value,class_id:+$('tc').value}});classes=await api('/api/classes');teachers()}
+async function classesView(){$('view').innerHTML='<h3>Classes</h3>'+classes.map(c=>`<div class="card" style="margin:8px 0">Class ${esc(c.name)}-${esc(c.section)} • Teacher: ${esc(c.teacher_name||'Not assigned')}</div>`).join('')+`<input id="cn" placeholder="Class e.g. 11"><input id="cs" placeholder="Section e.g. A"><button class="btn" onclick="addClass()">Add Class</button>`}
+async function addClass(){await api('/api/classes',{method:'POST',body:{name:$('cn').value,section:$('cs').value}});classes=await api('/api/classes');classesView()}
+async function requests(){const rows=await api('/api/access-requests');let h='<h3>Class Access Requests</h3>'+(rows.length?rows.map(r=>`<div class="card" style="margin:8px 0"><b>${esc(r.teacher_name||'You')}</b> → Class ${esc(r.class_name)}-${esc(r.section)}<br>${esc(r.reason)}<br>Status: <b>${esc(r.status)}</b> ${r.expires_at?'till '+esc(r.expires_at):''}
+ ${me.role==='admin'&&r.status==='pending'?`<br><button class="btn" onclick="decide(${r.id},'approved')">Approve 24h</button> <button class="btn light" onclick="decide(${r.id},'rejected')">Reject</button>`:''}</div>`).join(''):'<p>No requests.</p>');
+ if(me.role==='teacher')h+=`<h4>Request Other Class</h4><select id="rc">${classes.filter(c=>c.id!==me.class_id).map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><input id="rr" placeholder="Reason"><button class="btn" onclick="reqAccess()">Send Request to Principal</button>`;
+ $('view').innerHTML=h}
+async function reqAccess(){await api('/api/access-requests',{method:'POST',body:{class_id:+$('rc').value,reason:$('rr').value}});requests()}
+async function decide(id,status){await api('/api/access-requests/'+id,{method:'PUT',body:{status,hours:24}});requests()}
+api('/api/me').then(d=>{me=d.user;csrf=d.csrf;start()}).catch(()=>{});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+</script></body></html>
