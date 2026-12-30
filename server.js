@@ -167,7 +167,7 @@ app.post('/api/students',auth,admin,(req,res)=>{const{name,roll_no,class_id,pare
  if(!db.prepare('SELECT 1 FROM classes WHERE id=?').get(class_id))return res.status(400).json({error:'Class not found'});
  const sid=db.prepare('INSERT INTO students(name,roll_no,class_id,parent_name,phone) VALUES(?,?,?,?,?)').run(name,roll_no||'',class_id,parent_name||'',phone||'').lastInsertRowid;
  const username=makeUsername(name,roll_no),temporary_password=tempPassword();
- const uid=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,student_id,must_change_password) VALUES(?,?,?,?,?,?,1)').run(username,hash(temporary_password),'student',name,class_id,sid).lastInsertRowid;
+ const uid=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,student_id,phone,must_change_password) VALUES(?,?,?,?,?,?,?,1)').run(username,hash(temporary_password),'student',name,class_id,sid,phone||'').lastInsertRowid;
  db.prepare('UPDATE students SET user_id=? WHERE id=?').run(uid,sid);
  // temporary_password is returned only here, once — principal prints/hands it to the student
  res.json({id:sid,username,temporary_password,must_change_password:true})});
@@ -179,7 +179,22 @@ app.post('/api/students/:id/reset-password',auth,admin,(req,res)=>{
  db.prepare('UPDATE users SET password_hash=?,must_change_password=1,session_version=COALESCE(session_version,0)+1 WHERE id=?').run(hash(temporary_password),st.user_id);
  const u=db.prepare('SELECT username FROM users WHERE id=?').get(st.user_id);
  res.json({id:st.id,username:u.username,temporary_password,must_change_password:true})});
-app.get('/api/teachers',auth,admin,(req,res)=>res.json(db.prepare("SELECT u.id,u.username,u.name,u.class_id,u.must_change_password,c.name class_name,c.section FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.role='teacher'").all()));
+// Principal's master accounts list: every login in one place. Passwords are stored only as
+// scrypt hashes, so the original password can never be shown — Reset issues a new temporary
+// password (shown once) and forces a change at next login.
+app.get('/api/accounts',auth,admin,(req,res)=>res.json(db.prepare(`SELECT u.id,u.username,u.name,u.role,u.class_id,u.student_id,
+ COALESCE(NULLIF(u.phone,''),s.phone,'') phone,u.must_change_password,u.active,
+ c.name class_name,c.section,s.roll_no FROM users u
+ LEFT JOIN classes c ON c.id=u.class_id LEFT JOIN students s ON s.id=u.student_id
+ ORDER BY CASE u.role WHEN 'admin' THEN 0 WHEN 'teacher' THEN 1 ELSE 2 END,c.name,c.section,u.name`).all()));
+app.post('/api/accounts/:id/reset-password',auth,admin,(req,res)=>{
+ const u=db.prepare('SELECT * FROM users WHERE id=?').get(+req.params.id);
+ if(!u)return res.status(404).json({error:'Account not found'});
+ if(u.role==='admin')return res.status(400).json({error:'Principal password cannot be reset from the accounts list'});
+ const temporary_password=tempPassword();
+ db.prepare('UPDATE users SET password_hash=?,must_change_password=1,session_version=COALESCE(session_version,0)+1 WHERE id=?').run(hash(temporary_password),u.id);
+ res.json({id:u.id,username:u.username,name:u.name,role:u.role,temporary_password,must_change_password:true})});
+app.get('/api/teachers',auth,admin,(req,res)=>res.json(db.prepare("SELECT u.id,u.username,u.name,u.class_id,u.phone,u.must_change_password,c.name class_name,c.section FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.role='teacher'").all()));
 app.post('/api/teachers',auth,admin,(req,res)=>{const{name,class_id,phone}=req.body;if(!name)return res.status(400).json({error:'Name required'});
  const username=makeUsername(name,'teacher'),temporary_password=tempPassword();
  const id=db.prepare('INSERT INTO users(username,password_hash,role,name,class_id,phone,must_change_password) VALUES(?,?,?,?,?,?,1)').run(username,hash(temporary_password),'teacher',name,class_id||null,phone||'').lastInsertRowid;
