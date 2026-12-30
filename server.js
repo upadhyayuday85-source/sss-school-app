@@ -192,7 +192,7 @@ app.post('/api/change-password',auth,async(req,res)=>{const{current_password,new
  const np=String(new_password||'');
  if(np.length<8)return res.status(400).json({error:'New password must be at least 8 characters'});
  if(!/[A-Za-z]/.test(np)||!/[0-9]/.test(np))return res.status(400).json({error:'New password must contain letters and numbers'});
- if(np===String(current_password))return res.status(400).json({error:'New password cannot be the same as temporary password'});
+ if(np===String(current_password))return res.status(400).json({error:'New password cannot be the same as current password'});
  if(confirm_password!==undefined&&np!==String(confirm_password))return res.status(400).json({error:'Passwords do not match'});
  (await dbRun('UPDATE users SET password_hash=?,must_change_password=0,session_version=COALESCE(session_version,0)+1 WHERE id=?',[hash(np),u.id]));
  const fresh=(await dbGet('SELECT * FROM users WHERE id=?',[u.id]));const csrf=issueSession(res,fresh); // other sessions invalidated by version bump
