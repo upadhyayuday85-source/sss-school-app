@@ -22,6 +22,7 @@
 <style>:root{--mocha:#4a2c20;--mocha-deep:#2e1a12;--champagne:#e9d2a0;--champagne-light:#f7ecd2;--burnt-amber:#a85b12;--cream:#fbf3e4;--card:#fffaf0}*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;background:linear-gradient(180deg,var(--cream),var(--champagne-light));color:var(--mocha-deep)}header{background:linear-gradient(135deg,var(--mocha-deep),var(--mocha) 55%,var(--burnt-amber));color:var(--champagne-light);padding:14px 5%;display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid var(--champagne)}header b{font-size:18px;color:var(--champagne)}.btn{background:var(--mocha);color:var(--champagne-light);border:1px solid var(--mocha);padding:12px 20px;border-radius:10px;cursor:pointer;font-weight:700}.btn:hover{background:var(--burnt-amber);border-color:var(--burnt-amber)}.btn.gold{background:linear-gradient(135deg,var(--champagne),#d9b96f);color:var(--mocha-deep);border-color:#d9b96f}.btn.gold:hover{background:var(--burnt-amber);color:#fff}.btn.light{background:var(--champagne-light);color:var(--mocha);border-color:var(--champagne)}
 .hero{text-align:center;padding:36px 5% 28px}.hero img{width:190px;height:190px;object-fit:contain;background:var(--card);border:2px solid var(--champagne);border-radius:24px;padding:8px;box-shadow:0 10px 30px #4a2c2033}h1{margin:14px 0 4px;font-size:clamp(28px,5vw,46px);color:var(--mocha)}.sub{color:var(--burnt-amber);font-size:18px;font-weight:600}.actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:22px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;padding:10px 5% 36px}.card{background:var(--card);border:1px solid var(--champagne);border-top:4px solid var(--burnt-amber);border-radius:16px;padding:18px;box-shadow:0 4px 18px #4a2c201a}.card h3{color:var(--mocha);margin:6px 0}
+.role-grid{display:grid;gap:12px;margin:16px 0}.role-btn{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:var(--card);border:2px solid var(--champagne);border-radius:14px;padding:16px;cursor:pointer;color:var(--mocha-deep);font:inherit}.role-btn:hover{border-color:var(--burnt-amber);background:var(--champagne-light)}.role-btn .ric{font-size:30px;line-height:1}.role-btn b{display:block;font-size:17px;color:var(--mocha)}.role-btn small{color:var(--burnt-amber)}.role-btn .arr{margin-left:auto;font-size:20px;color:var(--burnt-amber);font-weight:700}.back-btn{background:none;border:0;padding:0 0 10px;cursor:pointer;color:var(--burnt-amber);font-weight:700;font:inherit}
 #loginBox,#app{display:none;max-width:1050px;margin:24px auto;padding:0 16px}.panel{background:var(--card);border:1px solid var(--champagne);border-radius:16px;padding:20px;box-shadow:0 4px 18px #4a2c201a;margin-bottom:16px}.panel h2,.panel h3,.panel h4{color:var(--mocha)}
 input,select,textarea{width:100%;padding:11px;margin:6px 0 12px;border:1px solid var(--champagne);border-radius:9px;background:#fff;color:var(--mocha-deep)}input:focus,select:focus,textarea:focus{outline:2px solid var(--burnt-amber);border-color:var(--burnt-amber)}label{font-weight:600;font-size:14px;color:var(--mocha)}
 nav{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}nav button{padding:9px 14px;border-radius:99px;border:1px solid var(--mocha);background:var(--champagne-light);color:var(--mocha);cursor:pointer;font-weight:600}nav button:hover{border-color:var(--burnt-amber);color:var(--burnt-amber)}nav button.on{background:linear-gradient(135deg,var(--mocha),var(--burnt-amber));color:var(--champagne-light);border-color:var(--burnt-amber)}
@@ -50,7 +51,7 @@ button:not(.eye-btn),.btn{transition:transform .08s ease,box-shadow .08s ease,ba
 <p>Classes 6–12 • UP Board, Prayagraj • UDISE Code: 09084113734<br>Students, teachers, fees, attendance, marks and notices — all school data in one secure app.</p>
 <div class="actions"><button class="btn gold" onclick="downloadApp()">⬇ Download App</button><button class="btn" onclick="showLogin()">Login</button></div>
 <p id="dlMsg"></p></div>
-<div class="cards"><div class="card"><h3>👨‍💼 Principal</h3>Full school data and approvals.<br><a href="/login">Principal login →</a></div><div class="card"><h3>👩‍🏫 Teachers</h3>Only their class. Other class access by principal approval for limited time.<br><a href="/login">Teacher login →</a></div><div class="card"><h3>🎓 Students / Parents</h3>Username & password login. See only own fees, attendance and marks.<br><a href="/login">Student login →</a></div><div class="card"><h3>🔒 Secure</h3>Role-wise access checked on server.<br><a href="/contact">Contact school →</a></div></div>
+<div class="cards" style="grid-template-columns:minmax(180px,360px);justify-content:center"><div class="card"><h3>🔒 Secure</h3>Role-wise access checked on server.<br><a href="/contact">Contact school →</a></div></div>
 <div class="cards">
 <div class="card"><h3>🎓 Classes & Streams</h3>Classes 6–12<br>Science (PCM / PCB) • Arts • Commerce<br>Board: UP Board, Prayagraj</div>
 <div class="card"><h3>🏫 School Leadership</h3>Principal: Acharya Vikrant Kaushik<br><a href="tel:+919084911638">9084911638</a><br>Manager: Shri Madan Singh<br><a href="tel:+917037774796">7037774796</a></div>
@@ -61,17 +62,21 @@ button:not(.eye-btn),.btn{transition:transform .08s ease,box-shadow .08s ease,ba
 
 <section id="contactBox" style="max-width:640px;margin:24px auto;padding:0 16px"><div class="panel"><h2>Contact School</h2>
 <p>Admission or any question? Send a message, the school office will reply.</p>
-<div class="card" style="margin:12px 0"><b>Swami Sukhdevanand Saraswati Inter College</b><br>Daha, Bagpat, Uttar Pradesh<br>
-Admission Helpline: <a href="tel:+918865908022"><b>8865908022</b></a><br>
-Email: <a href="mailto:sssintercollege2026gmail.com@gmail.com">sssintercollege2026gmail.com@gmail.com</a><br>
-Office Hours: Monday–Saturday, 9 AM – 2 PM</div>
 <label>Your name</label><input id="ctName" autocomplete="name">
 <label>Phone or email</label><input id="ctContact" autocomplete="email">
 <label>Message</label><textarea id="ctMsg" rows="4"></textarea>
 <input id="ctWeb" tabindex="-1" autocomplete="off" style="display:none" aria-hidden="true">
 <button class="btn" onclick="sendContact()">Send Message</button>
 <p id="ctMail"></p></div></section>
-<section id="loginBox"><div class="panel" style="max-width:420px;margin:auto"><h2>Login</h2><label>Username</label><input id="username" autocomplete="username"><label>Password</label><div class="pw-wrap"><input id="password" type="password" autocomplete="current-password"><button type="button" class="eye-btn" data-target="password" aria-label="Hold to show password" title="Hold to show password">👁️</button></div><button class="btn" id="loginBtn" style="width:100%" onclick="login()">Login</button><p class="err" id="loginErr"></p></div></section>
+<section id="loginBox"><div class="panel" style="max-width:420px;margin:auto">
+<div id="roleStep"><h2>Login</h2><p>Who is logging in?</p>
+<div class="role-grid">
+<button type="button" class="role-btn" onclick="chooseRole('admin')"><span class="ric">👨‍💼</span><span><b>Principal</b><small>Full school data and approvals</small></span><span class="arr">→</span></button>
+<button type="button" class="role-btn" onclick="chooseRole('teacher')"><span class="ric">👩‍🏫</span><span><b>Teacher</b><small>Only your class</small></span><span class="arr">→</span></button>
+<button type="button" class="role-btn" onclick="chooseRole('student')"><span class="ric">🎓</span><span><b>Student / Parent</b><small>Only own fees, attendance and marks</small></span><span class="arr">→</span></button>
+</div></div>
+<div id="credStep" style="display:none"><button type="button" class="back-btn" onclick="showRoleStep()">← Change role</button><h2 id="loginTitle">Login</h2><label>Username</label><input id="username" autocomplete="username"><label>Password</label><div class="pw-wrap"><input id="password" type="password" autocomplete="current-password"><button type="button" class="eye-btn" data-target="password" aria-label="Hold to show password" title="Hold to show password">👁️</button></div><button class="btn" id="loginBtn" style="width:100%" onclick="login()">Login</button><p class="err" id="loginErr"></p></div>
+</div></section>
 
 <section id="changeBox" style="display:none;max-width:1050px;margin:24px auto;padding:0 16px"><div class="panel" style="max-width:420px;margin:auto"><h2>Change Password</h2>
 <p>First login hai — dashboard se pehle apna naya password set karo. Temporary password dobara use nahi hoga.</p>
@@ -126,14 +131,19 @@ async function sendContact(){try{const d=await api('/api/contact',{method:'POST'
  if(d.mailto)$('ctMail').innerHTML='Direct email bhi kar sakte ho: <a href="'+esc(d.mailto)+'">'+esc(CONTACT_EMAIL)+'</a>';
  $('ctName').value=$('ctContact').value=$('ctMsg').value=''}catch(e){toast(e.message,'error')}}
 function downloadApp(){track('download_click');$('dlMsg').innerHTML='App APK coming soon. Abhi website se login karke use karo — phone me browser menu se <b>Add to Home Screen</b> bhi kar sakte ho.'}
-function showLogin(){track('login_click');setMeta('login');$('landing').style.display='none';$('contactBox').style.display='none';$('changeBox').style.display='none';$('loginBox').style.display='block';scrollTo(0,0)}
+let selectedRole='';const ROLE_LABELS={admin:'Principal',teacher:'Teacher',student:'Student / Parent'};
+function showLogin(){track('login_click');setMeta('login');$('landing').style.display='none';$('contactBox').style.display='none';$('changeBox').style.display='none';$('loginBox').style.display='block';showRoleStep();scrollTo(0,0)}
+function showRoleStep(){selectedRole='';$('roleStep').style.display='block';$('credStep').style.display='none';$('loginErr').textContent=''}
+function chooseRole(role){selectedRole=role;$('loginTitle').textContent=ROLE_LABELS[role]+' Login';$('roleStep').style.display='none';$('credStep').style.display='block';$('loginErr').textContent='';$('username').focus()}
 async function api(url,opt={}){opt.headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(opt.headers||{})};if(opt.body)opt.body=JSON.stringify(opt.body);const r=await fetch(url,opt);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error');return d}
 function setBtnLoading(id,loading,label){const b=$(id);if(!b)return false;
  if(loading){if(b.disabled)return false;b.dataset.label=b.innerHTML;b.disabled=true;b.classList.add('loading');b.setAttribute('aria-busy','true');
   b.innerHTML='<span class="spinner" aria-hidden="true"></span><span>'+label+'</span>';return true}
  b.disabled=false;b.classList.remove('loading');b.removeAttribute('aria-busy');if(b.dataset.label)b.innerHTML=b.dataset.label;return true}
-async function login(){if(!setBtnLoading('loginBtn',true,'Logging in...'))return;$('loginErr').textContent='';
- try{const d=await api('/api/login',{method:'POST',body:{username:$('username').value,password:$('password').value}});me=d.user;csrf=d.csrf;track('login_success');toast('Welcome, '+me.name);await start()}
+async function login(){if(!selectedRole){showRoleStep();return}if(!setBtnLoading('loginBtn',true,'Logging in...'))return;$('loginErr').textContent='';
+ try{const d=await api('/api/login',{method:'POST',body:{username:$('username').value,password:$('password').value}});me=d.user;csrf=d.csrf;
+ if(me.role!==selectedRole){const actual=ROLE_LABELS[me.role]||me.role;try{await api('/api/logout',{method:'POST'})}catch(e){}me=null;csrf='';throw new Error('This is a '+actual+' account. Go back and choose '+actual+' login.')}
+ track('login_success');toast('Welcome, '+me.name);await start()}
  catch(e){$('loginErr').textContent=e.message;toast(e.message,'error')}
  finally{setBtnLoading('loginBtn',false)}}
 async function logout(){await api('/api/logout',{method:'POST'});location.reload()}
