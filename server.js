@@ -11,7 +11,9 @@ CREATE TABLE IF NOT EXISTS attendance(id INTEGER PRIMARY KEY,student_id INTEGER,
 CREATE TABLE IF NOT EXISTS marks(id INTEGER PRIMARY KEY,student_id INTEGER,subject TEXT,exam TEXT,obtained REAL,max_marks REAL);
 CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY,title TEXT,body TEXT,audience TEXT DEFAULT 'all',created_by INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS access_requests(id INTEGER PRIMARY KEY,teacher_id INTEGER,class_id INTEGER,reason TEXT,status TEXT DEFAULT 'pending',expires_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
-CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,csrf TEXT,expires_at INTEGER);`);
+CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,csrf TEXT,expires_at INTEGER);
+CREATE TABLE IF NOT EXISTS contact_messages(id INTEGER PRIMARY KEY,name TEXT,contact TEXT,message TEXT,status TEXT DEFAULT 'queued',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS conversion_events(event TEXT,page TEXT,day TEXT,count INTEGER DEFAULT 0,PRIMARY KEY(event,page,day));`);
 function hash(p){const s=crypto.randomBytes(16).toString('hex');return s+':'+crypto.scryptSync(p,s,64).toString('hex')}
 function verify(p,h){const[s,x]=h.split(':');return crypto.timingSafeEqual(Buffer.from(x,'hex'),crypto.scryptSync(p,s,64))}
 function seed(){if(db.prepare('SELECT COUNT(*) c FROM users').get().c)return;
@@ -32,9 +34,37 @@ function seed(){if(db.prepare('SELECT COUNT(*) c FROM users').get().c)return;
  db.prepare('INSERT INTO notices(title,body,audience) VALUES(?,?,?)').run('Welcome','Welcome to S.S.S. Inter College digital portal.','all');
  db.prepare('INSERT INTO notices(title,body,audience) VALUES(?,?,?)').run('Winter Holidays','School will remain closed for winter holidays as per notice board.','all');}
 seed();
+const fs=require('fs');
+const SITE_URL=(process.env.SITE_URL||'').replace(/\/$/,'');
+const CONTACT_EMAIL=process.env.CONTACT_EMAIL||'';
+const origin=req=>SITE_URL||(req.protocol+'://'+req.get('host'));
+app.set('trust proxy',1);app.disable('x-powered-by');
+// Security headers (item 9) on every response, before static files
+app.use((req,res,next)=>{res.set({
+ 'Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+ 'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'strict-origin-when-cross-origin',
+ 'Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=()',
+ 'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Resource-Policy':'same-origin',
+ 'X-Permitted-Cross-Domain-Policies':'none'});
+ if(req.secure||req.get('x-forwarded-proto')==='https')res.set('Strict-Transport-Security','max-age=31536000; includeSubDomains');
+ next()});
+function page(req,res,file,status=200){let html=fs.readFileSync(path.join(__dirname,'public',file),'utf8');
+ html=html.replaceAll('__SITE_URL__',origin(req)).replaceAll('__CONTACT_EMAIL__',CONTACT_EMAIL);
+ res.status(status).type('html').set('Cache-Control','no-cache').send(html)}
+app.get(['/', '/index.html','/login','/contact'],(req,res)=>page(req,res,'index.html'));
+app.get('/robots.txt',(req,res)=>res.type('text').set('Cache-Control','public,max-age=86400')
+ .send('User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: '+origin(req)+'/sitemap.xml\n'));
+app.get('/sitemap.xml',(req,res)=>{const o=origin(req),today=new Date().toISOString().slice(0,10);
+ const urls=[['/', '1.0'],['/login','0.8'],['/contact','0.6']];
+ res.type('application/xml').set('Cache-Control','public,max-age=86400')
+ .send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+  +urls.map(([u,pr])=>`<url><loc>${o}${u}</loc><lastmod>${today}</lastmod><priority>${pr}</priority></url>`).join('\n')+'\n</urlset>\n')});
 app.get('/logo.jpeg',(req,res)=>{res.type('jpeg');res.set('Cache-Control','public,max-age=86400');res.send(Buffer.from(require('./logo-data'),'base64'))});
-app.use(express.json({limit:'200kb'}));app.use(express.static(path.join(__dirname,'public')));
-app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'});next()});
+app.use(express.json({limit:'200kb'}));
+app.use(express.static(path.join(__dirname,'public'),{index:false,setHeaders:(res,file)=>{
+ if(/\.(png|jpe?g|webp|avif|ico)$/.test(file))res.set('Cache-Control','public,max-age=604800');
+ else if(/\.(json|js)$/.test(file))res.set('Cache-Control','public,max-age=86400');
+ else res.set('Cache-Control','no-cache')}}));
 const attempts=new Map();
 function auth(req,res,next){const m=(req.headers.cookie||'').match(/sid=([a-f0-9]+)/);if(!m)return res.status(401).json({error:'Login required'});
  const th=crypto.createHash('sha256').update(m[1]).digest('hex');const s=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(th,Date.now());
@@ -96,6 +126,29 @@ app.post('/api/access-requests',auth,(req,res)=>{if(req.user.role!=='teacher')re
  res.json({id:db.prepare('INSERT INTO access_requests(teacher_id,class_id,reason) VALUES(?,?,?)').run(req.user.id,req.body.class_id,req.body.reason||'').lastInsertRowid})});
 app.put('/api/access-requests/:id',auth,admin,(req,res)=>{const{status,hours}=req.body;const exp=status==='approved'?new Date(Date.now()+(+hours||24)*36e5).toISOString().replace('T',' ').slice(0,19):null;
  db.prepare('UPDATE access_requests SET status=?,expires_at=? WHERE id=?').run(status,exp,req.params.id);res.json({ok:true,expires_at:exp})});
-app.get('*',(req,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
+// Contact form (item 10): stored in outbox; emailed via CONTACT_WEBHOOK_URL if configured, else principal reads /api/contact. No secrets in code.
+const contactHits=new Map();
+app.post('/api/contact',async(req,res)=>{const{name,contact,message,website}=req.body||{};
+ if(website)return res.json({ok:true}); // honeypot
+ if(!name||!contact||!message||String(message).length>2000)return res.status(400).json({error:'Name, contact and message required'});
+ const now=Date.now(),hits=(contactHits.get(req.ip)||[]).filter(t=>now-t<3600000);
+ if(hits.length>=5)return res.status(429).json({error:'Too many messages, try later'});
+ hits.push(now);contactHits.set(req.ip,hits);
+ const id=db.prepare('INSERT INTO contact_messages(name,contact,message) VALUES(?,?,?)').run(String(name).slice(0,100),String(contact).slice(0,120),String(message)).lastInsertRowid;
+ let status='queued';
+ if(process.env.CONTACT_WEBHOOK_URL){try{const r=await fetch(process.env.CONTACT_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({to:CONTACT_EMAIL,subject:'SSS Inter College contact form',name,contact,message})});
+  status=r.ok?'sent':'queued';}catch(e){status='queued'}
+  db.prepare('UPDATE contact_messages SET status=? WHERE id=?').run(status,id)}
+ res.json({ok:true,id,status,mailto:CONTACT_EMAIL?'mailto:'+CONTACT_EMAIL+'?subject='+encodeURIComponent('SSS Inter College enquiry')+'&body='+encodeURIComponent(message):null})});
+app.get('/api/contact',auth,admin,(req,res)=>res.json(db.prepare('SELECT * FROM contact_messages ORDER BY id DESC LIMIT 100').all()));
+// Conversion tracking (item 7): anonymous daily aggregates only, sent by client only after analytics consent. No IP/UA/cookies stored.
+app.post('/api/events',(req,res)=>{const{event,page:pg}=req.body||{};
+ if(!/^[a-z_]{2,40}$/.test(event||''))return res.status(400).json({error:'Bad event'});
+ db.prepare('INSERT INTO conversion_events(event,page,day,count) VALUES(?,?,date(\'now\'),1) ON CONFLICT(event,page,day) DO UPDATE SET count=count+1')
+  .run(event,String(pg||'/').slice(0,80));res.json({ok:true})});
+app.get('/api/events',auth,admin,(req,res)=>res.json(db.prepare('SELECT * FROM conversion_events ORDER BY day DESC,event').all()));
+app.use('/api',(req,res)=>res.status(404).json({error:'Not found'}));
+app.get('*',(req,res)=>page(req,res,'404.html',404));
 if(require.main===module)app.listen(PORT,()=>console.log('SSS School App http://localhost:'+PORT));
 module.exports=app;
