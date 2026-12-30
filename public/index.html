@@ -69,6 +69,13 @@ Office Hours: Monday–Saturday, 9 AM – 2 PM</div>
 <p id="ctMail"></p></div></section>
 <section id="loginBox"><div class="panel" style="max-width:420px;margin:auto"><h2>Login</h2><label>Username</label><input id="username" autocomplete="username"><label>Password</label><input id="password" type="password" autocomplete="current-password"><button class="btn" style="width:100%" onclick="login()">Login</button><p class="err" id="loginErr"></p><p><small>Demo: principal/admin123 • teacher1/teacher123 • student1/student123</small></p></div></section>
 
+<section id="changeBox" style="display:none;max-width:1050px;margin:24px auto;padding:0 16px"><div class="panel" style="max-width:420px;margin:auto"><h2>Change Password</h2>
+<p>First login hai — dashboard se pehle apna naya password set karo. Temporary password dobara use nahi hoga.</p>
+<label>Temporary Password</label><input id="cpCurrent" type="password" autocomplete="current-password">
+<label>New Password (min 8, letters + numbers)</label><input id="cpNew" type="password" autocomplete="new-password">
+<label>Confirm New Password</label><input id="cpConfirm" type="password" autocomplete="new-password">
+<button class="btn" style="width:100%" onclick="changePassword()">Set New Password</button>
+<p class="err" id="cpErr"></p><button class="btn light" onclick="logout()">Logout</button></div></section>
 <section id="app"><div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><div><h2 id="welcome"></h2><span id="role"></span></div><button class="btn light" onclick="logout()">Logout</button></div>
 <nav id="nav"></nav><div id="view"></div></div></section>
 <footer><div>Swami Sukhdevanand Saraswati Inter College, Daha, Bagpat (UP)<br>Admission Helpline: <a href="tel:+918865908022">8865908022</a> • Office: Mon–Sat 9 AM–2 PM</div>
@@ -85,7 +92,7 @@ Office Hours: Monday–Saturday, 9 AM – 2 PM</div>
 <button class="btn" onclick="saveConsent(false)">Save Preferences</button>
 <button class="btn light" onclick="saveConsent('reject')">Reject Optional</button></div></div>
 <script>
-let me=null,csrf='',classes=[];
+let me=null,csrf='',classes=[],credSlips=[]; // credSlips: temporary passwords shown once, kept only in this page for printing
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const CONTACT_EMAIL='sssintercollege2026gmail.com@gmail.com'; // NOTE: email as displayed on school site — looks odd (double gmail), verify with school
 function toast(msg,type=''){const t=document.createElement('div');t.className='toast '+type;t.textContent=msg;$('toasts').appendChild(t);setTimeout(()=>t.remove(),4200)}
@@ -115,21 +122,39 @@ async function sendContact(){try{const d=await api('/api/contact',{method:'POST'
  if(d.mailto)$('ctMail').innerHTML='Direct email bhi kar sakte ho: <a href="'+esc(d.mailto)+'">'+esc(CONTACT_EMAIL)+'</a>';
  $('ctName').value=$('ctContact').value=$('ctMsg').value=''}catch(e){toast(e.message,'error')}}
 function downloadApp(){track('download_click');$('dlMsg').innerHTML='App APK coming soon. Abhi website se login karke use karo — phone me browser menu se <b>Add to Home Screen</b> bhi kar sakte ho.'}
-function showLogin(){track('login_click');setMeta('login');$('landing').style.display='none';$('contactBox').style.display='none';$('loginBox').style.display='block';scrollTo(0,0)}
+function showLogin(){track('login_click');setMeta('login');$('landing').style.display='none';$('contactBox').style.display='none';$('changeBox').style.display='none';$('loginBox').style.display='block';scrollTo(0,0)}
 async function api(url,opt={}){opt.headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(opt.headers||{})};if(opt.body)opt.body=JSON.stringify(opt.body);const r=await fetch(url,opt);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error');return d}
 async function login(){try{const d=await api('/api/login',{method:'POST',body:{username:$('username').value,password:$('password').value}});me=d.user;csrf=d.csrf;track('login_success');toast('Welcome, '+me.name);start()}catch(e){$('loginErr').textContent=e.message;toast(e.message,'error')}}
 async function logout(){await api('/api/logout',{method:'POST'});location.reload()}
-async function start(){$('landing').style.display='none';$('contactBox').style.display='none';$('loginBox').style.display='none';$('app').style.display='block';$('welcome').textContent='Welcome, '+me.name;$('role').textContent='Role: '+me.role;classes=await api('/api/classes');
+async function changePassword(){try{const d=await api('/api/change-password',{method:'POST',body:{current_password:$('cpCurrent').value,new_password:$('cpNew').value,confirm_password:$('cpConfirm').value}});
+ if(d.csrf)csrf=d.csrf;me.must_change_password=false;toast('Password changed. Welcome!');start()}catch(e){$('cpErr').textContent=e.message;toast(e.message,'error')}}
+async function start(){$('landing').style.display='none';$('contactBox').style.display='none';$('loginBox').style.display='none';
+ if(me.must_change_password){$('app').style.display='none';$('changeBox').style.display='block';scrollTo(0,0);return}
+ $('changeBox').style.display='none';$('app').style.display='block';$('welcome').textContent='Welcome, '+me.name;$('role').textContent='Role: '+me.role;
  const tabs=[['dashboard','Dashboard'],['students','Students'],['fees','Fees'],['attendance','Attendance'],['marks','Marks'],['notices','Notices'],['documents','Documents']];
  if(me.role==='admin')tabs.push(['teachers','Teachers'],['classes','Classes'],['requests','Access Requests']);
  if(me.role==='teacher')tabs.push(['requests','Class Access']);
- $('nav').innerHTML=tabs.map(t=>`<button onclick="show('${t[0]}',this)">${t[1]}</button>`).join('');show('dashboard',$('nav').firstChild)}
+ // Render tabs FIRST so a slow/failed classes fetch can never leave an empty dashboard
+ $('nav').innerHTML=tabs.map(t=>`<button onclick="show('${t[0]}',this)">${t[1]}</button>`).join('');
+ try{classes=await api('/api/classes')}catch(e){classes=[];toast('Classes load nahi hui: '+e.message,'error')}
+ show('dashboard',$('nav').firstChild)}
+function slipHtml(){return credSlips.length?`<div class="card" style="margin:12px 0;border:2px dashed var(--amber)"><b>Login Slips — Temporary Passwords (shown once, print now)</b>
+ <table><tr><th>Name</th><th>Username</th><th>Temporary Password</th></tr>${credSlips.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.username)}</td><td><b>${esc(c.temporary_password)}</b></td></tr>`).join('')}</table>
+ <small>First login par password change compulsory hai. Ye list page refresh ke baad nahi dikhegi.</small><br>
+ <button class="btn gold" onclick="printSlips()">🖨 Print Login Slips</button></div>`:''}
+function printSlips(){const w=window.open('','_blank');w.document.write('<title>Login Slips</title><h2>S.S.S. Inter College — Login Slips</h2><p>First login par password change compulsory hai.</p><table border="1" cellspacing="0" cellpadding="8"><tr><th>Name</th><th>Username</th><th>Temporary Password</th></tr>'
+ +credSlips.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.username)}</td><td><b>${esc(c.temporary_password)}</b></td></tr>`).join('')+'</table>');w.document.close();w.print()}
 function show(v,btn){setMeta(v);skeleton();[...$('nav').children].forEach(b=>b.classList.remove('on'));if(btn)btn.classList.add('on');({dashboard,students,fees,attendance,marks,notices,documents,teachers,classes:classesView,requests}[v]||dashboard)()}
 async function dashboard(){const d=await api('/api/dashboard');$('view').innerHTML='<div class="grid">'+Object.entries(d).map(([k,v])=>`<div class="stat"><b>${esc(typeof v==='object'?JSON.stringify(v):v)}</b><br>${esc(k)}</div>`).join('')+'</div>'}
-async function students(){const rows=await api('/api/students');let h='<h3>Students</h3><table><tr><th>Roll</th><th>Name</th><th>Class</th><th>Parent</th><th>Phone</th></tr>'+rows.map(r=>`<tr><td>${esc(r.roll_no)}</td><td>${esc(r.name)}</td><td>${esc(r.class_name)}-${esc(r.section)}</td><td>${esc(r.parent_name)}</td><td>${esc(r.phone)}</td></tr>`).join('')+'</table>';
- if(me.role==='admin')h+=`<h4>Add Student + Parent Login</h4><input id="sn" placeholder="Student name"><input id="sr" placeholder="Roll no"><select id="sc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><input id="sp" placeholder="Parent name"><input id="su" placeholder="Username for parent"><input id="spw" placeholder="Password"><button class="btn" onclick="addStudent()">Add Student</button>`;
+async function students(){const rows=await api('/api/students');let h='<h3>Students</h3>'+slipHtml()+'<table><tr><th>Roll</th><th>Name</th><th>Class</th><th>Parent</th><th>Username</th><th>Password</th>'+(me.role==='admin'?'<th></th>':'')+'</tr>'
+ +rows.map(r=>`<tr><td>${esc(r.roll_no)}</td><td>${esc(r.name)}</td><td>${esc(r.class_name)}-${esc(r.section)}</td><td>${esc(r.parent_name)}</td><td>${esc(r.username||'')}</td><td>${r.must_change_password?'⏳ Change pending':'✅ Changed'}</td>${me.role==='admin'?`<td><button class="btn light" onclick="resetStudentPw(${r.id},'${esc(r.name)}')">Reset Password</button></td>`:''}</tr>`).join('')+'</table>';
+ if(me.role==='admin')h+=`<h4>Add Student (login auto-generate hoga)</h4><input id="sn" placeholder="Student full name"><input id="sr" placeholder="Roll no"><select id="sc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><input id="sp" placeholder="Parent name"><input id="sph" placeholder="Phone"><button class="btn" onclick="addStudent()">Add Student + Generate Login</button>
+ <p><small>Username naam+roll se banega, har student ka alag random temporary password milega — sirf ek baar dikhega, print kar lena.</small></p>`;
  $('view').innerHTML=h}
-async function addStudent(){await api('/api/students',{method:'POST',body:{name:$('sn').value,roll_no:$('sr').value,class_id:+$('sc').value,parent_name:$('sp').value,username:$('su').value,password:$('spw').value}});toast('Student added');students()}
+async function addStudent(){try{const d=await api('/api/students',{method:'POST',body:{name:$('sn').value,roll_no:$('sr').value,class_id:+$('sc').value,parent_name:$('sp').value,phone:$('sph').value}});
+ credSlips.push({name:$('sn').value,username:d.username,temporary_password:d.temporary_password});toast('Student added — login slip print kar lo');students()}catch(e){toast(e.message,'error')}}
+async function resetStudentPw(id,name){if(!confirm(name+' ka naya temporary password generate karein? Purana password band ho jayega.'))return;
+ try{const d=await api('/api/students/'+id+'/reset-password',{method:'POST'});credSlips.push({name,username:d.username,temporary_password:d.temporary_password});toast('Naya temporary password ready — print kar lo');students()}catch(e){toast(e.message,'error')}}
 async function myStudentId(){if(me.role==='student')return me.student_id;const rows=await api('/api/students');return rows[0]?.id}
 async function fees(){const sid=await myStudentId();if(!sid)return $('view').innerHTML=emptyState('No student record found for fees.');const rows=await api('/api/students/'+sid+'/fees');
  $('view').innerHTML='<h3>Fees</h3><table><tr><th>Month</th><th>Total</th><th>Paid</th><th>Due</th></tr>'+rows.map(r=>`<tr><td>${esc(r.month)}</td><td>₹${r.amount}</td><td>₹${r.paid_amount}</td><td>₹${r.amount-r.paid_amount}</td></tr>`).join('')+'</table>'+(me.role!=='student'?'<p><small>Showing first accessible student. Full fee entry from Principal account via API/admin tools.</small></p>':'')}
@@ -166,8 +191,14 @@ async function uploadDoc(){const f=$('df').files[0];if(!f)return toast('File cho
  try{await api('/api/documents',{method:'POST',body:{title:$('dt').value,category:$('dc').value,class_id:$('dcl').value===''?null:+$('dcl').value,filename:f.name,data_base64:data}});
  toast('Document uploaded');documents()}catch(e){toast(e.message,'error')}}
 async function delDoc(id){if(!confirm('Delete this document?'))return;await api('/api/documents/'+id,{method:'DELETE'});toast('Document deleted');documents()}
-async function teachers(){const rows=await api('/api/teachers');$('view').innerHTML='<h3>Teachers</h3><table><tr><th>Name</th><th>Username</th><th>Class</th></tr>'+rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.username)}</td><td>${esc(r.class_name||'')}-${esc(r.section||'')}</td></tr>`).join('')+`</table><h4>Add Teacher</h4><input id="tn" placeholder="Name"><input id="tu" placeholder="Username"><input id="tp" placeholder="Password"><select id="tc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><button class="btn" onclick="addTeacher()">Add Teacher</button>`}
-async function addTeacher(){await api('/api/teachers',{method:'POST',body:{name:$('tn').value,username:$('tu').value,password:$('tp').value,class_id:+$('tc').value}});classes=await api('/api/classes');toast('Teacher added');teachers()}
+async function teachers(){const rows=await api('/api/teachers');$('view').innerHTML='<h3>Teachers</h3>'+slipHtml()+'<table><tr><th>Name</th><th>Username</th><th>Class</th><th>Password</th><th></th></tr>'
+ +rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.username)}</td><td>${esc(r.class_name||'')}-${esc(r.section||'')}</td><td>${r.must_change_password?'⏳ Change pending':'✅ Changed'}</td><td><button class="btn light" onclick="resetTeacherPw(${r.id},'${esc(r.name)}')">Reset Password</button></td></tr>`).join('')+`</table>
+ <h4>Add Teacher (login auto-generate hoga)</h4><input id="tn" placeholder="Teacher full name"><select id="tc">${classes.map(c=>`<option value="${c.id}">${esc(c.name)}-${esc(c.section)}</option>`).join('')}</select><button class="btn" onclick="addTeacher()">Add Teacher + Generate Login</button>
+ <p><small>Har teacher ka alag random temporary password — sirf ek baar dikhega, print kar lena. First login par change compulsory.</small></p>`}
+async function addTeacher(){try{const d=await api('/api/teachers',{method:'POST',body:{name:$('tn').value,class_id:+$('tc').value}});
+ credSlips.push({name:$('tn').value,username:d.username,temporary_password:d.temporary_password});classes=await api('/api/classes');toast('Teacher added — login slip print kar lo');teachers()}catch(e){toast(e.message,'error')}}
+async function resetTeacherPw(id,name){if(!confirm(name+' ka naya temporary password generate karein? Purana password band ho jayega.'))return;
+ try{const d=await api('/api/teachers/'+id+'/reset-password',{method:'POST'});credSlips.push({name,username:d.username,temporary_password:d.temporary_password});toast('Naya temporary password ready — print kar lo');teachers()}catch(e){toast(e.message,'error')}}
 async function classesView(){$('view').innerHTML='<h3>Classes</h3>'+classes.map(c=>`<div class="card" style="margin:8px 0">Class ${esc(c.name)}-${esc(c.section)} • Teacher: ${esc(c.teacher_name||'Not assigned')}</div>`).join('')+`<input id="cn" placeholder="Class e.g. 11"><input id="cs" placeholder="Section e.g. A"><button class="btn" onclick="addClass()">Add Class</button>`}
 async function addClass(){await api('/api/classes',{method:'POST',body:{name:$('cn').value,section:$('cs').value}});classes=await api('/api/classes');toast('Class added');classesView()}
 async function requests(){const rows=await api('/api/access-requests');let h='<h3>Class Access Requests</h3>'+(rows.length?rows.map(r=>`<div class="card" style="margin:8px 0"><b>${esc(r.teacher_name||'You')}</b> → Class ${esc(r.class_name)}-${esc(r.section)}<br>${esc(r.reason)}<br>Status: <b>${esc(r.status)}</b> ${r.expires_at?'till '+esc(r.expires_at):''}
