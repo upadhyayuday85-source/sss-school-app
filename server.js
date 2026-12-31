@@ -25,7 +25,7 @@ async function dbAll(sql,params=[]){if(pool)return (await pool.query(toPg(sql),n
 async function dbGet(sql,params=[]){const rows=await dbAll(sql,params);return rows[0]}
 async function dbRun(sql,params=[]){
  if(pool){let q=sql;const m=q.match(/^\s*INSERT\s+INTO\s+(\w+)/i);
-  if(m&&!['conversion_events','sessions'].includes(m[1].toLowerCase())&&!/RETURNING/i.test(q))q+=' RETURNING id';
+  if(m&&!['conversion_events','sessions','meta'].includes(m[1].toLowerCase())&&!/RETURNING/i.test(q))q+=' RETURNING id';
   const r=await pool.query(toPg(q),normParams(params));
   return{changes:r.rowCount,lastInsertRowid:r.rows[0]?r.rows[0].id:undefined}}
  const r=sqliteDb.prepare(sql).run(...normParams(params));
@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS access_requests(id ${id},teacher_id INTEGER,class_id 
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER,csrf TEXT,expires_at INTEGER);
 CREATE TABLE IF NOT EXISTS contact_messages(id ${id},name TEXT,contact TEXT,message TEXT,status TEXT DEFAULT 'queued',created_at ${ts});
 CREATE TABLE IF NOT EXISTS documents(id ${id},title TEXT,category TEXT CHECK(category IN('syllabus','datesheet','notice','other')),class_id INTEGER,filename TEXT,mime TEXT,size INTEGER,data_base64 TEXT,uploaded_by INTEGER,created_at ${ts});
-CREATE TABLE IF NOT EXISTS admission_applications(id ${id},student_name TEXT,class_applying TEXT,parent_name TEXT,phone TEXT,email TEXT,previous_school TEXT,message TEXT,email_status TEXT DEFAULT 'queued',created_at ${ts});
+CREATE TABLE IF NOT EXISTS admission_applications(id ${id},student_name TEXT,class_applying TEXT,parent_name TEXT,phone TEXT,email TEXT,previous_school TEXT,message TEXT,email_status TEXT DEFAULT 'queued',created_at ${ts},photo_mime TEXT,photo_size INTEGER,photo_data TEXT,aadhaar_number_enc TEXT,aadhaar_masked TEXT,aadhaar_mime TEXT,aadhaar_size INTEGER,aadhaar_data TEXT,pan_number_enc TEXT,pan_masked TEXT,pan_mime TEXT,pan_size INTEGER,pan_data TEXT);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
 CREATE TABLE IF NOT EXISTS conversion_events(event TEXT,page TEXT,day TEXT,count INTEGER DEFAULT 0,PRIMARY KEY(event,page,day));`}
 // Express 4 does not forward async handler rejections; wrap every route handler/middleware.
 const h=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
@@ -62,6 +63,14 @@ async function initSchema(){
   :await dbAll('PRAGMA table_info(users)',[])).map(c=>c.name);
  if(!userCols.includes('must_change_password'))await dbExec('ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0');
  if(!userCols.includes('session_version'))await dbExec('ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 0');
+ // Migration: admission photo/Aadhaar/PAN columns for existing DBs
+ const admCols=(USE_PG
+  ?await dbAll("SELECT column_name AS name FROM information_schema.columns WHERE table_name='admission_applications' AND table_schema='public'",[])
+  :await dbAll('PRAGMA table_info(admission_applications)',[])).map(c=>c.name);
+ for(const [col,type] of [['photo_mime','TEXT'],['photo_size','INTEGER'],['photo_data','TEXT'],
+  ['aadhaar_number_enc','TEXT'],['aadhaar_masked','TEXT'],['aadhaar_mime','TEXT'],['aadhaar_size','INTEGER'],['aadhaar_data','TEXT'],
+  ['pan_number_enc','TEXT'],['pan_masked','TEXT'],['pan_mime','TEXT'],['pan_size','INTEGER'],['pan_data','TEXT']])
+  if(!admCols.includes(col))await dbExec('ALTER TABLE admission_applications ADD COLUMN '+col+' '+type);
 }
 // Stateless signed sessions: survive across Vercel serverless instances (and DB resets).
 // A signed cookie survives across instances. Set SESSION_SECRET in Vercel env for real use;
@@ -120,9 +129,13 @@ const SCHOOL_NOTICES=[['Christmas Holiday','School will remain closed on 25/12/2
  ['Practical Exams','Practical examinations will be held from 11 January 2027 to 28 January 2027.'],
  ['Welcome','Welcome to S.S.S. Inter College, Daha, Bagpat (UP) digital portal. UDISE Code: 09084113734. Admission Helpline: 8865908022.']]
 async function seedNotices(){
- for(const [t,b] of SCHOOL_NOTICES){
-  if(!(await dbGet('SELECT 1 FROM notices WHERE title=?',[t])))
-   await dbRun('INSERT INTO notices(title,body,audience) VALUES(?,?,?)',[t,b,'all'])}
+ // Seed once only (meta flag): after that the principal owns the list, so a
+ // deleted seeded notice (e.g. Christmas) never comes back on restart/redeploy.
+ if(!(await dbGet("SELECT 1 FROM meta WHERE key='notices_seeded'",[]))){
+  for(const [t,b] of SCHOOL_NOTICES){
+   if(!(await dbGet('SELECT 1 FROM notices WHERE title=?',[t])))
+    await dbRun('INSERT INTO notices(title,body,audience) VALUES(?,?,?)',[t,b,'all'])}
+  await dbRun("INSERT INTO meta(key,value) VALUES('notices_seeded','1')",[])}
 // Rename school in the seeded Welcome notice on DBs created before the SSS-only naming
  await dbRun("UPDATE notices SET body=? WHERE title='Welcome' AND body LIKE '%digital portal%'",['Welcome to S.S.S. Inter College, Daha, Bagpat (UP) digital portal. UDISE Code: 09084113734. Admission Helpline: 8865908022.']);
 }
@@ -158,7 +171,7 @@ app.get('/sitemap.xml',async(req,res)=>{const o=origin(req),today=new Date().toI
   +urls.map(([u,pr])=>`<url><loc>${o}${u}</loc><lastmod>${today}</lastmod><priority>${pr}</priority></url>`).join('\n')+'\n</urlset>\n')});
 app.get('/logo.jpeg',async(req,res)=>{res.type('jpeg');res.set('Cache-Control','public,max-age=86400');res.send(Buffer.from(require('./logo-data'),'base64'))});
 const jsonSmall=express.json({limit:'200kb'});
-app.use((req,res,next)=>(req.method==='POST'&&req.path==='/api/documents')?next():jsonSmall(req,res,next));
+app.use((req,res,next)=>(req.method==='POST'&&['/api/documents','/api/admission-applications'].includes(req.path))?next():jsonSmall(req,res,next));
 app.use(express.static(path.join(__dirname,'public'),{index:false,setHeaders:(res,file)=>{
  if(/\.(png|jpe?g|webp|avif|ico)$/.test(file))res.set('Cache-Control','public,max-age=604800');
  else if(/\.(json|js)$/.test(file))res.set('Cache-Control','public,max-age=86400');
@@ -205,6 +218,26 @@ app.get('/api/dashboard',auth,async(req,res)=>{const u=req.user;let q='';
 app.get('/api/classes',auth,async(req,res)=>{let rows=(await dbAll('SELECT c.*,u.name teacher_name FROM classes c LEFT JOIN users u ON u.id=c.class_teacher_id ORDER BY c.id',[]));
  if(req.user.role==='teacher')rows=await Promise.all(rows.map(async r=>({...r,accessible:await canClass(req.user,r.id)})));res.json(rows)});
 app.post('/api/classes',auth,admin,async(req,res)=>{const{name,section}=req.body;if(!name)return res.status(400).json({error:'Class name required'});res.json({id:(await dbRun('INSERT INTO classes(name,section) VALUES(?,?)',[name,section||''])).lastInsertRowid})});
+// Principal only. Never delete a class that still has people/data attached —
+// deleting it would orphan students, teacher logins, documents and access requests.
+app.delete('/api/classes/:id',auth,admin,async(req,res)=>{
+ const id=+req.params.id;
+ const cls=await dbGet('SELECT * FROM classes WHERE id=?',[id]);
+ if(!cls)return res.status(404).json({error:'Class not found'});
+ const label='Class '+cls.name+(cls.section?'-'+cls.section:'');
+ const students=(await dbGet('SELECT COUNT(*) c FROM students WHERE class_id=?',[id])).c;
+ const teachers=(await dbGet("SELECT COUNT(*) c FROM users WHERE role='teacher' AND class_id=?",[id])).c;
+ if(students||teachers||cls.class_teacher_id){
+  const parts=[];
+  if(students)parts.push(students+(students===1?' student':' students'));
+  const teacherCount=Math.max(teachers,cls.class_teacher_id?1:0);
+  if(teacherCount)parts.push(teacherCount+(teacherCount===1?' teacher':' teachers'));
+  return res.status(409).json({error:'Cannot delete '+label+': '+parts.join(' and ')+' still in this class. Remove or move them first.',students,teachers:teacherCount})}
+ const documents=(await dbGet('SELECT COUNT(*) c FROM documents WHERE class_id=?',[id])).c;
+ const requests=(await dbGet('SELECT COUNT(*) c FROM access_requests WHERE class_id=?',[id])).c;
+ if(documents||requests)return res.status(409).json({error:'Cannot delete '+label+': '+(documents?documents+' document(s) ':'')+(requests?requests+' access request(s)':'')+' still linked to this class. Delete them first.',documents,requests});
+ await dbRun('DELETE FROM classes WHERE id=?',[id]);
+ res.json({ok:true,deleted:{id:cls.id,name:cls.name,section:cls.section}})});
 app.get('/api/students',auth,async(req,res)=>{const u=req.user;if(u.role==='student')return res.json((await dbAll('SELECT s.*,c.name class_name,c.section,u.username,u.must_change_password FROM students s JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id WHERE s.id=?',[u.student_id])));
  const cid=req.query.class_id;if(cid&&!(await canClass(u,cid)))return res.status(403).json({error:'No access to this class'});
  let rows=(await dbAll('SELECT s.*,c.name class_name,c.section,u.username,u.must_change_password FROM students s JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id ORDER BY s.class_id,s.roll_no',[]));
@@ -225,6 +258,17 @@ app.post('/api/students/:id/reset-password',auth,admin,async(req,res)=>{
  (await dbRun('UPDATE users SET password_hash=?,must_change_password=1,session_version=COALESCE(session_version,0)+1 WHERE id=?',[hash(temporary_password),st.user_id]));
  const u=(await dbGet('SELECT username FROM users WHERE id=?',[st.user_id]));
  res.json({id:st.id,username:u.username,temporary_password,must_change_password:true})});
+// Principal only. Deleting a student also deletes their login and their
+// fees/attendance/marks, so nothing orphaned is left behind.
+app.delete('/api/students/:id',auth,admin,async(req,res)=>{
+ const st=await dbGet('SELECT * FROM students WHERE id=?',[+req.params.id]);
+ if(!st)return res.status(404).json({error:'Student not found'});
+ await dbRun('DELETE FROM fees WHERE student_id=?',[st.id]);
+ await dbRun('DELETE FROM attendance WHERE student_id=?',[st.id]);
+ await dbRun('DELETE FROM marks WHERE student_id=?',[st.id]);
+ await dbRun('DELETE FROM users WHERE student_id=? OR id=?',[st.id,st.user_id||0]);
+ await dbRun('DELETE FROM students WHERE id=?',[st.id]);
+ res.json({ok:true,deleted:{id:st.id,name:st.name}})});
 // Principal's master accounts list: every login in one place. Passwords are stored only as
 // scrypt hashes, so the original password can never be shown — Reset issues a new temporary
 // password (shown once) and forces a change at next login.
@@ -252,19 +296,53 @@ app.post('/api/teachers/:id/reset-password',auth,admin,async(req,res)=>{
  const temporary_password=tempPassword();
  (await dbRun('UPDATE users SET password_hash=?,must_change_password=1,session_version=COALESCE(session_version,0)+1 WHERE id=?',[hash(temporary_password),u.id]));
  res.json({id:u.id,username:u.username,temporary_password,must_change_password:true})});
+// Principal only. Deleting a teacher deletes their login and access requests
+// and unassigns them as class teacher; documents/notices they created stay,
+// with the creator reference cleared.
+app.delete('/api/teachers/:id',auth,admin,async(req,res)=>{
+ const u=await dbGet("SELECT * FROM users WHERE id=? AND role='teacher'",[+req.params.id]);
+ if(!u)return res.status(404).json({error:'Teacher not found'});
+ await dbRun('UPDATE classes SET class_teacher_id=NULL WHERE class_teacher_id=?',[u.id]);
+ await dbRun('DELETE FROM access_requests WHERE teacher_id=?',[u.id]);
+ await dbRun('UPDATE documents SET uploaded_by=NULL WHERE uploaded_by=?',[u.id]);
+ await dbRun('UPDATE notices SET created_by=NULL WHERE created_by=?',[u.id]);
+ await dbRun('UPDATE attendance SET marked_by=NULL WHERE marked_by=?',[u.id]);
+ await dbRun('DELETE FROM users WHERE id=?',[u.id]);
+ res.json({ok:true,deleted:{id:u.id,name:u.name,username:u.username}})});
 app.get('/api/students/:id/fees',auth,studentGuard,async(req,res)=>res.json((await dbAll('SELECT * FROM fees WHERE student_id=? ORDER BY id DESC',[req.params.id]))));
 app.post('/api/fees',auth,admin,async(req,res)=>{const{student_id,month,amount,paid_amount,due_date}=req.body;res.json({id:(await dbRun('INSERT INTO fees(student_id,month,amount,paid_amount,due_date) VALUES(?,?,?,?,?)',[student_id,month,amount,paid_amount||0,due_date||''])).lastInsertRowid})});
 app.put('/api/fees/:id/pay',auth,admin,async(req,res)=>{(await dbRun('UPDATE fees SET paid_amount=? WHERE id=?',[req.body.paid_amount,req.params.id]));res.json({ok:true})});
+app.delete('/api/fees/:id',auth,admin,async(req,res)=>{
+ const f=await dbGet('SELECT * FROM fees WHERE id=?',[+req.params.id]);
+ if(!f)return res.status(404).json({error:'Fee record not found'});
+ await dbRun('DELETE FROM fees WHERE id=?',[f.id]);res.json({ok:true,deleted:{id:f.id}})});
 app.get('/api/students/:id/attendance',auth,studentGuard,async(req,res)=>res.json((await dbAll('SELECT * FROM attendance WHERE student_id=? ORDER BY date DESC',[req.params.id]))));
 app.post('/api/attendance',auth,async(req,res)=>{if(req.user.role==='student')return res.status(403).json({error:'Not allowed'});const{date,records}=req.body;
  for(const r of records||[]){const st=(await dbGet('SELECT * FROM students WHERE id=?',[r.student_id]));if(!st||!(await canClass(req.user,st.class_id)))return res.status(403).json({error:'No access to a student class'});
   (await dbRun('INSERT INTO attendance(student_id,date,status,marked_by) VALUES(?,?,?,?) ON CONFLICT(student_id,date) DO UPDATE SET status=excluded.status',[r.student_id,date,r.status,req.user.id]))}res.json({ok:true})});
+app.delete('/api/attendance/:id',auth,admin,async(req,res)=>{
+ const a=await dbGet('SELECT * FROM attendance WHERE id=?',[+req.params.id]);
+ if(!a)return res.status(404).json({error:'Attendance record not found'});
+ await dbRun('DELETE FROM attendance WHERE id=?',[a.id]);res.json({ok:true,deleted:{id:a.id}})});
 app.get('/api/students/:id/marks',auth,studentGuard,async(req,res)=>res.json((await dbAll('SELECT * FROM marks WHERE student_id=? ORDER BY exam,subject',[req.params.id]))));
 app.post('/api/marks',auth,async(req,res)=>{if(req.user.role==='student')return res.status(403).json({error:'Not allowed'});const{student_id,subject,exam,obtained,max_marks}=req.body;
  const st=(await dbGet('SELECT * FROM students WHERE id=?',[student_id]));if(!st||!(await canClass(req.user,st.class_id)))return res.status(403).json({error:'No access to this class'});
  res.json({id:(await dbRun('INSERT INTO marks(student_id,subject,exam,obtained,max_marks) VALUES(?,?,?,?,?)',[student_id,subject,exam,obtained,max_marks||100])).lastInsertRowid})});
 app.get('/api/notices',auth,async(req,res)=>res.json((await dbAll('SELECT * FROM notices ORDER BY id DESC',[]))));
 app.post('/api/notices',auth,async(req,res)=>{if(req.user.role==='student')return res.status(403).json({error:'Not allowed'});res.json({id:(await dbRun('INSERT INTO notices(title,body,audience,created_by) VALUES(?,?,?,?)',[req.body.title,req.body.body,req.body.audience||'all',req.user.id])).lastInsertRowid})});
+app.delete('/api/marks/:id',auth,admin,async(req,res)=>{
+ const m=await dbGet('SELECT * FROM marks WHERE id=?',[+req.params.id]);
+ if(!m)return res.status(404).json({error:'Marks record not found'});
+ await dbRun('DELETE FROM marks WHERE id=?',[m.id]);res.json({ok:true,deleted:{id:m.id}})});
+// Principal only: teachers can post notices, only the principal can delete them
+// (including the seeded Christmas/pre-board/practical notices).
+app.delete('/api/notices/:id',auth,admin,async(req,res)=>{
+ const n=await dbGet('SELECT * FROM notices WHERE id=?',[+req.params.id]);
+ if(!n)return res.status(404).json({error:'Notice not found'});
+ await dbRun('DELETE FROM notices WHERE id=?',[n.id]);res.json({ok:true,deleted:{id:n.id,title:n.title}})});
+// Front-page Latest Notices: public, audience 'all' only, so deleting a notice
+// in the dashboard also removes it from the landing page.
+app.get('/api/public-notices',async(req,res)=>res.json((await dbAll("SELECT id,title,body,created_at FROM notices WHERE audience='all' ORDER BY id DESC LIMIT 5",[]))));
 app.get('/api/access-requests',auth,async(req,res)=>{if(req.user.role==='admin')return res.json((await dbAll('SELECT r.*,u.name teacher_name,c.name class_name,c.section FROM access_requests r JOIN users u ON u.id=r.teacher_id JOIN classes c ON c.id=r.class_id ORDER BY r.id DESC',[])));
  if(req.user.role==='teacher')return res.json((await dbAll('SELECT r.*,c.name class_name,c.section FROM access_requests r JOIN classes c ON c.id=r.class_id WHERE teacher_id=? ORDER BY r.id DESC',[req.user.id])));res.json([])});
 app.post('/api/access-requests',auth,async(req,res)=>{if(req.user.role!=='teacher')return res.status(403).json({error:'Teacher only'});
@@ -287,13 +365,44 @@ app.post('/api/contact',async(req,res)=>{const{name,contact,message,website}=req
   (await dbRun('UPDATE contact_messages SET status=? WHERE id=?',[status,id]))}
  res.json({ok:true,id,status,mailto:CONTACT_EMAIL?'mailto:'+CONTACT_EMAIL+'?subject='+encodeURIComponent('SSS Inter College enquiry')+'&body='+encodeURIComponent(message):null})});
 app.get('/api/contact',auth,admin,async(req,res)=>res.json((await dbAll('SELECT * FROM contact_messages ORDER BY id DESC LIMIT 100',[]))));
+app.delete('/api/contact/:id',auth,admin,async(req,res)=>{
+ const c=await dbGet('SELECT * FROM contact_messages WHERE id=?',[+req.params.id]);
+ if(!c)return res.status(404).json({error:'Message not found'});
+ await dbRun('DELETE FROM contact_messages WHERE id=?',[c.id]);res.json({ok:true,deleted:{id:c.id}})});
 // Admission application form: public submit -> stored for principal (Applications tab) +
 // email notification to the school email via CONTACT_WEBHOOK_URL if configured.
 // Without a webhook (or if it fails) email_status stays 'queued' — clearly an outbox,
 // never claimed as emailed. Principal can still read every application in the tab.
 const admissionHits=new Map();
-app.post('/api/admission-applications',async(req,res)=>{
- const{student_name,class_applying,parent_name,phone,email,previous_school,message,website}=req.body||{};
+// Admission identity docs: student photo + Aadhaar (number + card) are mandatory,
+// PAN (number + card) is optional. Files and full Aadhaar/PAN numbers are stored
+// AES-256-GCM encrypted (key derived from SESSION_SECRET, which must stay stable
+// in Vercel env or old docs become unreadable); lists show masked numbers only and
+// files are served only to the principal. Nothing sensitive goes in the email webhook.
+const ADM_FILE_MAX=5*1024*1024;
+const admKey=crypto.createHash('sha256').update(SESSION_SECRET+':admission-docs').digest();
+function admEnc(buf){const iv=crypto.randomBytes(12);const c=crypto.createCipheriv('aes-256-gcm',admKey,iv);
+ return Buffer.concat([iv,c.update(buf),c.final(),c.getAuthTag()]).toString('base64')}
+function admDec(b64){const b=Buffer.from(b64,'base64');const d=crypto.createDecipheriv('aes-256-gcm',admKey,b.subarray(0,12));
+ d.setAuthTag(b.subarray(b.length-16));return Buffer.concat([d.update(b.subarray(12,b.length-16)),d.final()])}
+// Verhoeff checksum (Aadhaar's check digit)
+const VH_D=[[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]];
+const VH_P=[[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
+function validAadhaar(n){if(!/^[2-9][0-9]{11}$/.test(n))return false;let c=0;
+ const digits=n.split('').reverse().map(Number);
+ for(let i=0;i<digits.length;i++)c=VH_D[c][VH_P[i%8][digits[i]]];return c===0}
+function admFile(data,label,allowPdf){ // returns {buf,mime} or {error}
+ if(!data)return{error:label+' is required'};
+ let buf;try{buf=Buffer.from(String(data).replace(/^data:[^;]+;base64,/,''),'base64')}catch(e){return{error:label+': invalid file data'}}
+ if(!buf.length)return{error:label+' is required'};
+ if(buf.length>ADM_FILE_MAX)return{error:label+' is too large, max 5MB'};
+ const mime=docMime(buf); // magic bytes, defined with Documents below (hoisted)
+ if(!mime||(!allowPdf&&mime==='application/pdf'))
+  return{error:label+': only '+(allowPdf?'PDF, JPG or PNG':'JPG or PNG photo')+' allowed'};
+ return{buf,mime}}
+app.post('/api/admission-applications',express.json({limit:'22mb'}),async(req,res)=>{
+ const{student_name,class_applying,parent_name,phone,email,previous_school,message,website,
+  photo_data,aadhaar_number,aadhaar_card_data,pan_number,pan_card_data}=req.body||{};
  if(website)return res.json({ok:true}); // honeypot: silently drop bots
  const clean=(v,n)=>String(v||'').trim().slice(0,n);
  const appData={student_name:clean(student_name,100),class_applying:clean(class_applying,40),
@@ -305,22 +414,66 @@ app.post('/api/admission-applications',async(req,res)=>{
   return res.status(400).json({error:'Enter a valid phone number'});
  if(appData.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(appData.email))
   return res.status(400).json({error:'Enter a valid email address'});
+ // Mandatory: student photo + Aadhaar number + Aadhaar card. Optional: PAN.
+ const photo=admFile(photo_data,'Student photo',false);
+ if(photo.error)return res.status(400).json({error:photo.error});
+ const aadhaar=String(aadhaar_number||'').replace(/[\s-]/g,'');
+ if(!validAadhaar(aadhaar))return res.status(400).json({error:'Enter a valid 12-digit Aadhaar number'});
+ const aadhaarCard=admFile(aadhaar_card_data,'Aadhaar card',true);
+ if(aadhaarCard.error)return res.status(400).json({error:aadhaarCard.error});
+ const pan=String(pan_number||'').trim().toUpperCase();
+ if(pan&&!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan))return res.status(400).json({error:'Enter a valid PAN number (e.g. ABCDE1234F) or leave it blank'});
+ let panCard=null;
+ if(pan_card_data){panCard=admFile(pan_card_data,'PAN card',true);
+  if(panCard.error)return res.status(400).json({error:panCard.error})}
  const now=Date.now(),hits=(admissionHits.get(req.ip)||[]).filter(t=>now-t<3600000);
  if(hits.length>=5)return res.status(429).json({error:'Too many applications, try later'});
  hits.push(now);admissionHits.set(req.ip,hits);
- const id=(await dbRun(`INSERT INTO admission_applications(student_name,class_applying,parent_name,phone,email,previous_school,message)
-  VALUES(?,?,?,?,?,?,?)`,[appData.student_name,appData.class_applying,appData.parent_name,appData.phone,appData.email,appData.previous_school,appData.message])).lastInsertRowid;
+ const aadhaar_masked='XXXX XXXX '+aadhaar.slice(-4);
+ const pan_masked=pan?'******'+pan.slice(-4):'';
+ const id=(await dbRun(`INSERT INTO admission_applications(student_name,class_applying,parent_name,phone,email,previous_school,message,
+   photo_mime,photo_size,photo_data,aadhaar_number_enc,aadhaar_masked,aadhaar_mime,aadhaar_size,aadhaar_data,
+   pan_number_enc,pan_masked,pan_mime,pan_size,pan_data)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  [appData.student_name,appData.class_applying,appData.parent_name,appData.phone,appData.email,appData.previous_school,appData.message,
+   photo.mime,photo.buf.length,admEnc(photo.buf),
+   admEnc(Buffer.from(aadhaar)),aadhaar_masked,aadhaarCard.mime,aadhaarCard.buf.length,admEnc(aadhaarCard.buf),
+   pan?admEnc(Buffer.from(pan)):null,pan_masked,panCard?panCard.mime:null,panCard?panCard.buf.length:null,panCard?admEnc(panCard.buf):null])).lastInsertRowid;
  let email_status='queued';
  if(process.env.CONTACT_WEBHOOK_URL){try{const r=await fetch(process.env.CONTACT_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({to:CONTACT_EMAIL,subject:'New Admission Application — '+appData.student_name+' ('+appData.class_applying+')',
-    type:'admission_application',application_id:id,...appData,
+    type:'admission_application',application_id:id,...appData,aadhaar_masked,pan_masked:pan_masked||null,
+    has_photo:true,has_aadhaar_card:true,has_pan_card:!!panCard,
     text:'New admission application\nStudent: '+appData.student_name+'\nClass applying for: '+appData.class_applying+
      '\nParent: '+appData.parent_name+'\nPhone: '+appData.phone+'\nEmail: '+(appData.email||'-')+
-     '\nPrevious school: '+(appData.previous_school||'-')+'\nMessage: '+(appData.message||'-')})});
+     '\nPrevious school: '+(appData.previous_school||'-')+'\nAadhaar: '+aadhaar_masked+(pan_masked?'\nPAN: '+pan_masked:'')+
+     '\nPhoto/Aadhaar card'+(panCard?'/PAN card':'')+': uploaded, principal can view in Applications tab'+
+     '\nMessage: '+(appData.message||'-')})});
   email_status=r.ok?'sent':'queued';}catch(e){email_status='queued'}
   (await dbRun('UPDATE admission_applications SET email_status=? WHERE id=?',[email_status,id]))}
  res.json({ok:true,id,email_status,email_to:CONTACT_EMAIL})});
-app.get('/api/admission-applications',auth,admin,async(req,res)=>res.json((await dbAll('SELECT * FROM admission_applications ORDER BY id DESC LIMIT 200',[]))));
+// Principal list: masked numbers + file metadata only, never file data/full numbers
+app.get('/api/admission-applications',auth,admin,async(req,res)=>res.json((await dbAll(
+ `SELECT id,student_name,class_applying,parent_name,phone,email,previous_school,message,email_status,created_at,
+  photo_mime,photo_size,aadhaar_masked,aadhaar_mime,aadhaar_size,pan_masked,pan_mime,pan_size
+  FROM admission_applications ORDER BY id DESC LIMIT 200`,[]))));
+// Principal only: view/download one uploaded photo/card (decrypted on the fly)
+app.get('/api/admission-applications/:id/files/:kind',auth,admin,async(req,res)=>{
+ const kinds={photo:['photo_data','photo_mime','student-photo'],aadhaar:['aadhaar_data','aadhaar_mime','aadhaar-card'],pan:['pan_data','pan_mime','pan-card']};
+ const k=kinds[req.params.kind];if(!k)return res.status(404).json({error:'File not found'});
+ const a=await dbGet('SELECT '+k[0]+' data,'+k[1]+' mime FROM admission_applications WHERE id=?',[+req.params.id]);
+ if(!a||!a.data)return res.status(404).json({error:'File not found'});
+ let buf;try{buf=admDec(a.data)}catch(e){return res.status(500).json({error:'File could not be read'})}
+ const ext=a.mime==='application/pdf'?'pdf':a.mime==='image/png'?'png':'jpg';
+ res.set({'Content-Type':a.mime,'Content-Length':buf.length,'Cache-Control':'private,no-store',
+  'Content-Security-Policy':'sandbox',
+  'Content-Disposition':(req.query.download?'attachment':'inline')+'; filename="'+k[2]+'-'+(+req.params.id)+'.'+ext+'"'});
+ res.send(buf)});
+app.delete('/api/admission-applications/:id',auth,admin,async(req,res)=>{
+ const a=await dbGet('SELECT * FROM admission_applications WHERE id=?',[+req.params.id]);
+ if(!a)return res.status(404).json({error:'Application not found'});
+ await dbRun('DELETE FROM admission_applications WHERE id=?',[a.id]);
+ res.json({ok:true,deleted:{id:a.id,student_name:a.student_name}})});
 // Conversion tracking (item 7): anonymous daily aggregates only, sent by client only after analytics consent. No IP/UA/cookies stored.
 app.post('/api/events',async(req,res)=>{const{event,page:pg}=req.body||{};
  if(!/^[a-z_]{2,40}$/.test(event||''))return res.status(400).json({error:'Bad event'});
