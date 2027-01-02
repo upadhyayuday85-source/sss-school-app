@@ -1,5 +1,43 @@
-const express=require('express');const crypto=require('crypto');const path=require('path');
+const express=require('express');const crypto=require('crypto');const path=require('path');const zlib=require('zlib');
 const app=express();const PORT=process.env.PORT||4100;
+// Structured JSON logging (one line per event, no bodies/query strings/secrets —
+// safe for Vercel/Render log search) + rolling p95 latency over the last 500 requests.
+function logEvent(level,event,fields={}){const line=JSON.stringify({ts:new Date().toISOString(),level,event,...fields});
+ (level==='error'?console.error:console.log)(line)}
+const latencySamples=[];
+const routeName=req=>{const r=req.route&&req.route.path;return Array.isArray(r)?r.join('|'):(r||String(req.originalUrl||req.path).split('?')[0])};
+function p95Latency(){if(!latencySamples.length)return 0;
+ const sorted=[...latencySamples].sort((a,b)=>a-b);
+ return Math.round(sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*0.95)-1)]*10)/10}
+app.use((req,res,next)=>{req.id=crypto.randomUUID();res.set('X-Request-Id',req.id);
+ const started=process.hrtime.bigint();
+ res.on('finish',()=>{const ms=Number(process.hrtime.bigint()-started)/1e6;
+  latencySamples.push(ms);if(latencySamples.length>500)latencySamples.shift();
+  logEvent(ms>1000?'warn':'info','http_request',{request_id:req.id,method:req.method,
+   route:routeName(req),status:res.statusCode,
+   duration_ms:Math.round(ms*10)/10,p95_ms:p95Latency(),samples:latencySamples.length})});
+ next()});
+// Brotli/gzip compression for text responses (HTML/JSON/CSS/JS/XML) when the
+// client accepts it. Images/PDF/APK and already-encoded responses pass through;
+// Vercel may also compress at the edge, in which case Content-Encoding is set
+// downstream and this stays a no-op for those responses.
+app.use((req,res,next)=>{const origSend=res.send.bind(res);
+ res.send=body=>{try{
+  const accept=String(req.headers['accept-encoding']||'');
+  const type=String(res.get('Content-Type')||(typeof body==='string'?'text/html':''));
+  const buf=Buffer.isBuffer(body)?body:(typeof body==='string'?Buffer.from(body):null);
+  if(req.method!=='HEAD'&&buf&&buf.length>=1024&&!res.get('Content-Encoding')
+   &&/text\/|application\/(json|javascript|xml)|image\/svg/.test(type)
+   &&/\b(br|gzip)\b/.test(accept)){
+   const useBr=/\bbr\b/.test(accept);
+   const out=useBr?zlib.brotliCompressSync(buf,{params:{[zlib.constants.BROTLI_PARAM_QUALITY]:5}})
+    :zlib.gzipSync(buf,{level:6});
+   if(out.length<buf.length){res.set('Content-Encoding',useBr?'br':'gzip');
+    res.set('Vary','Accept-Encoding');res.removeHeader('Content-Length');res.removeHeader('ETag');
+    return origSend(out)}}}
+  catch(e){logEvent('warn','compression_failed',{request_id:req.id,error:e.message})}
+  return origSend(body)};
+ next()});
 // Database: Postgres (Neon) when DATABASE_URL is set — persistent school data on Vercel.
 // Without DATABASE_URL it falls back to local SQLite (dev/tests; /tmp on Vercel is ephemeral,
 // so production MUST set DATABASE_URL). All queries below use ? placeholders; the layer
@@ -14,10 +52,10 @@ if(USE_PG){const {Pool,types}=require('pg');
   if(mode==='verify-ca'||mode==='verify-full')ssl={rejectUnauthorized:true};
   else if(mode!=='disable'&&!['localhost','127.0.0.1','::1'].includes(u.hostname))ssl={rejectUnauthorized:false};
   u.searchParams.delete('sslmode');u.searchParams.delete('channel_binding');conn=u.toString()}catch(e){}
- pool=new Pool({connectionString:conn,ssl,max:5,idleTimeoutMillis:30000});
- pool.on('error',e=>console.error('Postgres pool error:',e.message));
+ pool=new Pool({connectionString:conn,ssl,max:5,idleTimeoutMillis:30000,connectionTimeoutMillis:10000,query_timeout:30000});
+ pool.on('error',e=>logEvent('error','postgres_pool_error',{error:e.message}));
 }else{const {DatabaseSync}=require('node:sqlite');
- sqliteDb=new DatabaseSync(process.env.DB_PATH||(process.env.VERCEL?'/tmp/school.db':path.join(__dirname,'school.db')))}
+ sqliteDb=new DatabaseSync(process.env.DB_PATH||(process.env.VERCEL?'/tmp/school.db':path.join(__dirname,'school.db')));sqliteDb.exec('PRAGMA busy_timeout=5000')}
 const toPg=sql=>{let i=0;return sql.replace(/\?/g,()=>' $'+(++i)).trim()};
 const normParams=params=>(params||[]).map(v=>v===undefined?null:v);
 async function dbAll(sql,params=[]){if(pool)return (await pool.query(toPg(sql),normParams(params))).rows;
@@ -25,7 +63,7 @@ async function dbAll(sql,params=[]){if(pool)return (await pool.query(toPg(sql),n
 async function dbGet(sql,params=[]){const rows=await dbAll(sql,params);return rows[0]}
 async function dbRun(sql,params=[]){
  if(pool){let q=sql;const m=q.match(/^\s*INSERT\s+INTO\s+(\w+)/i);
-  if(m&&!['conversion_events','sessions','meta'].includes(m[1].toLowerCase())&&!/RETURNING/i.test(q))q+=' RETURNING id';
+  if(m&&!['conversion_events','sessions','meta','idempotency_keys'].includes(m[1].toLowerCase())&&!/RETURNING/i.test(q))q+=' RETURNING id';
   const r=await pool.query(toPg(q),normParams(params));
   return{changes:r.rowCount,lastInsertRowid:r.rows[0]?r.rows[0].id:undefined}}
  const r=sqliteDb.prepare(sql).run(...normParams(params));
@@ -48,7 +86,8 @@ CREATE TABLE IF NOT EXISTS contact_messages(id ${id},name TEXT,contact TEXT,mess
 CREATE TABLE IF NOT EXISTS documents(id ${id},title TEXT,category TEXT CHECK(category IN('syllabus','datesheet','notice','other')),class_id INTEGER,filename TEXT,mime TEXT,size INTEGER,data_base64 TEXT,uploaded_by INTEGER,created_at ${ts});
 CREATE TABLE IF NOT EXISTS admission_applications(id ${id},student_name TEXT,class_applying TEXT,parent_name TEXT,phone TEXT,email TEXT,previous_school TEXT,message TEXT,email_status TEXT DEFAULT 'queued',created_at ${ts},photo_mime TEXT,photo_size INTEGER,photo_data TEXT,aadhaar_number_enc TEXT,aadhaar_masked TEXT,aadhaar_mime TEXT,aadhaar_size INTEGER,aadhaar_data TEXT,pan_number_enc TEXT,pan_masked TEXT,pan_mime TEXT,pan_size INTEGER,pan_data TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
-CREATE TABLE IF NOT EXISTS conversion_events(event TEXT,page TEXT,day TEXT,count INTEGER DEFAULT 0,PRIMARY KEY(event,page,day));`}
+CREATE TABLE IF NOT EXISTS conversion_events(event TEXT,page TEXT,day TEXT,count INTEGER DEFAULT 0,PRIMARY KEY(event,page,day));
+CREATE TABLE IF NOT EXISTS idempotency_keys(key_hash TEXT PRIMARY KEY,request_hash TEXT,status INTEGER DEFAULT 0,response_json TEXT,created_at INTEGER);`}
 // Express 4 does not forward async handler rejections; wrap every route handler/middleware.
 const h=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
 ['get','post','put','delete'].forEach(m=>{const orig=app[m].bind(app);
@@ -73,9 +112,15 @@ async function initSchema(){
   if(!admCols.includes(col))await dbExec('ALTER TABLE admission_applications ADD COLUMN '+col+' '+type);
 }
 // Stateless signed sessions: survive across Vercel serverless instances (and DB resets).
-// A signed cookie survives across instances. Set SESSION_SECRET in Vercel env for real use;
-// the fallback must be replaced (SESSION_SECRET env) before real school data is entered.
-const SESSION_SECRET=process.env.SESSION_SECRET||'sss-demo-secret-set-SESSION_SECRET-in-vercel-env';
+// SESSION_SECRET also derives the admission-document encryption key, so it must
+// stay stable. In production there is NO fallback: a missing/placeholder secret
+// stops startup instead of silently signing sessions (and encrypting Aadhaar/PAN
+// docs) with a value anyone can read in this public repo. The dev-only fallback
+// below is used solely for local runs/tests without NODE_ENV=production/VERCEL.
+const IS_PRODUCTION=process.env.NODE_ENV==='production'||!!process.env.VERCEL;
+if(IS_PRODUCTION&&(!process.env.SESSION_SECRET||process.env.SESSION_SECRET.includes('demo-secret')))
+ throw new Error('SESSION_SECRET env is required in production (set a long random value in Vercel env and keep it stable)');
+const SESSION_SECRET=process.env.SESSION_SECRET||'sss-dev-only-secret-not-for-production';
 const b64=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
 const sign=x=>crypto.createHmac('sha256',SESSION_SECRET).update(x).digest('base64url');
 function issueSession(res,u){const payload=b64({uid:u.id,sv:u.session_version||0,exp:Date.now()+7*864e5,nonce:crypto.randomBytes(8).toString('hex')});
@@ -142,7 +187,7 @@ async function seedNotices(){
 // DB init (schema + seed) runs once; /api requests wait for it, so first hit on a cold
 // serverless instance / fresh Neon DB creates tables + principal + notices automatically.
 const ready=(async()=>{await initSchema();await seed();await seedNotices()})();
-ready.catch(e=>console.error('DB init failed:',e));
+ready.catch(e=>logEvent('error','db_init_failed',{error:e.message}));
 app.use('/api',(req,res,next)=>{ready.then(()=>next(),next)});
 const fs=require('fs');
 const SITE_URL=(process.env.SITE_URL||'').replace(/\/$/,'');
@@ -177,6 +222,60 @@ app.use(express.static(path.join(__dirname,'public'),{index:false,setHeaders:(re
  else if(/\.(json|js)$/.test(file))res.set('Cache-Control','public,max-age=86400');
  else res.set('Cache-Control','no-cache')}}));
 const attempts=new Map();
+// Idempotency for POSTs: a client retry/double-submit carrying the same
+// Idempotency-Key (scoped to method+path+logged-in user, or IP when public)
+// replays the first successful response instead of creating a duplicate
+// student/notice/fee/application. Keys live in the DB so this also holds
+// across serverless instances; completed keys expire after 24h, stuck
+// in-progress keys after 2 minutes. Login/logout/password changes/events are
+// excluded (session side effects / aggregates). Stored responses are redacted:
+// temporary passwords and CSRF tokens are never written to the DB, so a replay
+// of student/teacher creation returns id+username without the one-time password
+// (principal can reset it from Accounts if the slip was lost).
+const IDEMPOTENT_EXCLUDE=/^\/api\/(login|logout|change-password|events)$|\/reset-password$/;
+function redactForStore(v){if(Array.isArray(v))return v.map(redactForStore);
+ if(v&&typeof v==='object'){const o={};for(const[k,val]of Object.entries(v))
+  if(k!=='temporary_password'&&k!=='csrf')o[k]=redactForStore(val);return o}return v}
+app.use('/api',async(req,res,next)=>{
+ const key=req.headers['idempotency-key'];
+ if(req.method!=='POST'||!key||IDEMPOTENT_EXCLUDE.test(req.path))return next();
+ if(!/^[A-Za-z0-9._-]{8,128}$/.test(key))return res.status(400).json({error:'Invalid Idempotency-Key'});
+ try{
+  const session=readSession(req);
+  const scope=req.method+' '+req.path+' '+(session?'user:'+session.uid:'ip:'+req.ip);
+  const keyHash=crypto.createHash('sha256').update(scope+'\n'+key).digest('hex');
+  // documents/admission bodies are parsed later by their route parser, so for
+  // those the hash covers the key+scope only (same-key retry still dedupes).
+  const requestHash=crypto.createHash('sha256')
+   .update(req.body?JSON.stringify(req.body):'').digest('hex');
+  for(let attempt=0;attempt<2;attempt++){
+   const existing=await dbGet('SELECT * FROM idempotency_keys WHERE key_hash=?',[keyHash]);
+   if(existing){
+    const age=Date.now()-Number(existing.created_at);
+    if((existing.status&&age>864e5)||(!existing.status&&age>120000)){
+     await dbRun('DELETE FROM idempotency_keys WHERE key_hash=?',[keyHash]);continue}
+    if(existing.request_hash!==requestHash)
+     return res.status(409).json({error:'Idempotency-Key already used with a different request'});
+    if(!existing.status)return res.status(409).json({error:'Same request is already being processed, retry in a moment'});
+    res.set('Idempotency-Replayed','true');
+    return res.status(existing.status).json(JSON.parse(existing.response_json||'{}'))}
+   try{await dbRun('INSERT INTO idempotency_keys(key_hash,request_hash,status,created_at) VALUES(?,?,0,?)',
+     [keyHash,requestHash,Date.now()]);break}
+   catch(e){if(attempt===1)throw e} // lost a concurrent insert race: re-read and replay/409
+  }
+  const origJson=res.json.bind(res);let settled=false;
+  res.json=body=>{if(settled)return origJson(body);settled=true;
+   const status=res.statusCode||200;
+   const store=status>=200&&status<300
+    ?dbRun('UPDATE idempotency_keys SET status=?,response_json=? WHERE key_hash=?',
+      [status,JSON.stringify(redactForStore(body)),keyHash])
+    :dbRun('DELETE FROM idempotency_keys WHERE key_hash=?',[keyHash]);
+   store.catch(e=>logEvent('warn','idempotency_store_failed',{request_id:req.id,error:e.message}))
+    .finally(()=>origJson(body));
+   return res};
+  res.on('finish',()=>{if(!settled)dbRun('DELETE FROM idempotency_keys WHERE key_hash=? AND status=0',[keyHash]).catch(()=>{})});
+  next();
+ }catch(e){next(e)}});
 async function auth(req,res,next){const s=readSession(req);if(!s)return res.status(401).json({error:'Login required'});
  if(req.method!=='GET'&&req.headers['x-csrf-token']!==s.csrf)return res.status(403).json({error:'Invalid CSRF token'});
  req.user=(await dbGet('SELECT id,username,role,name,class_id,student_id,must_change_password,session_version FROM users WHERE id=? AND active=1',[s.uid]));
@@ -186,6 +285,12 @@ async function auth(req,res,next){const s=readSession(req);if(!s)return res.stat
   return res.status(403).json({error:'Please change your temporary password first',must_change_password:true});
  next()}
 const admin=(req,res,next)=>req.user.role==='admin'?next():res.status(403).json({error:'Principal only'});
+// Bounded lists (pagination): ?limit=&offset=, clamped. Defaults are high enough
+// that the existing UI (which expects a plain array) is unchanged for one school,
+// but no list endpoint can return an unbounded result set any more.
+function pageOf(req,def=500,max=2000){const lim=parseInt(req.query.limit,10),off=parseInt(req.query.offset,10);
+ return{limit:Number.isFinite(lim)?Math.min(Math.max(lim,1),max):def,offset:Number.isFinite(off)?Math.max(off,0):0}}
+const pageSlice=(req,rows,def,max)=>{const{limit,offset}=pageOf(req,def,max);return rows.slice(offset,offset+limit)};
 async function canClass(u,cid){cid=+cid;if(u.role==='admin')return true;if(u.role==='teacher'){if(u.class_id===cid)return true;
  return !!(await dbGet("SELECT 1 FROM access_requests WHERE teacher_id=? AND class_id=? AND status='approved' AND expires_at>?",[u.id,cid,new Date().toISOString().replace('T',' ').slice(0,19)]))}return false}
 async function studentGuard(req,res,next){const sid=+req.params.id;const st=(await dbGet('SELECT * FROM students WHERE id=?',[sid]));if(!st)return res.status(404).json({error:'Student not found'});
@@ -241,7 +346,7 @@ app.delete('/api/classes/:id',auth,admin,async(req,res)=>{
 app.get('/api/students',auth,async(req,res)=>{const u=req.user;if(u.role==='student')return res.json((await dbAll('SELECT s.*,c.name class_name,c.section,u.username,u.must_change_password FROM students s JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id WHERE s.id=?',[u.student_id])));
  const cid=req.query.class_id;if(cid&&!(await canClass(u,cid)))return res.status(403).json({error:'No access to this class'});
  let rows=(await dbAll('SELECT s.*,c.name class_name,c.section,u.username,u.must_change_password FROM students s JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id ORDER BY s.class_id,s.roll_no',[]));
- if(u.role==='teacher'){const ok=await Promise.all(rows.map(r=>canClass(u,r.class_id)));rows=rows.filter((r,i)=>ok[i])}if(cid)rows=rows.filter(r=>r.class_id==cid);res.json(rows)});
+ if(u.role==='teacher'){const ok=await Promise.all(rows.map(r=>canClass(u,r.class_id)));rows=rows.filter((r,i)=>ok[i])}if(cid)rows=rows.filter(r=>r.class_id==cid);res.json(pageSlice(req,rows,2000,5000))});
 app.post('/api/students',auth,admin,async(req,res)=>{const{name,roll_no,class_id,parent_name,phone}=req.body;if(!name||!class_id)return res.status(400).json({error:'Name and class required'});
  if(!(await dbGet('SELECT 1 FROM classes WHERE id=?',[class_id])))return res.status(400).json({error:'Class not found'});
  const sid=(await dbRun('INSERT INTO students(name,roll_no,class_id,parent_name,phone) VALUES(?,?,?,?,?)',[name,roll_no||'',class_id,parent_name||'',phone||''])).lastInsertRowid;
@@ -272,11 +377,11 @@ app.delete('/api/students/:id',auth,admin,async(req,res)=>{
 // Principal's master accounts list: every login in one place. Passwords are stored only as
 // scrypt hashes, so the original password can never be shown — Reset issues a new temporary
 // password (shown once) and forces a change at next login.
-app.get('/api/accounts',auth,admin,async(req,res)=>res.json((await dbAll(`SELECT u.id,u.username,u.name,u.role,u.class_id,u.student_id,
+app.get('/api/accounts',auth,admin,async(req,res)=>{const{limit,offset}=pageOf(req,2000,5000);res.json((await dbAll(`SELECT u.id,u.username,u.name,u.role,u.class_id,u.student_id,
  COALESCE(NULLIF(u.phone,''),s.phone,'') phone,u.must_change_password,u.active,
  c.name class_name,c.section,s.roll_no FROM users u
  LEFT JOIN classes c ON c.id=u.class_id LEFT JOIN students s ON s.id=u.student_id
- ORDER BY CASE u.role WHEN 'admin' THEN 0 WHEN 'teacher' THEN 1 ELSE 2 END,c.name,c.section,u.name`,[]))));
+ ORDER BY CASE u.role WHEN 'admin' THEN 0 WHEN 'teacher' THEN 1 ELSE 2 END,c.name,c.section,u.name LIMIT ? OFFSET ?`,[limit,offset])))});
 app.post('/api/accounts/:id/reset-password',auth,admin,async(req,res)=>{
  const u=(await dbGet('SELECT * FROM users WHERE id=?',[+req.params.id]));
  if(!u)return res.status(404).json({error:'Account not found'});
@@ -284,7 +389,7 @@ app.post('/api/accounts/:id/reset-password',auth,admin,async(req,res)=>{
  const temporary_password=tempPassword();
  (await dbRun('UPDATE users SET password_hash=?,must_change_password=1,session_version=COALESCE(session_version,0)+1 WHERE id=?',[hash(temporary_password),u.id]));
  res.json({id:u.id,username:u.username,name:u.name,role:u.role,temporary_password,must_change_password:true})});
-app.get('/api/teachers',auth,admin,async(req,res)=>res.json((await dbAll("SELECT u.id,u.username,u.name,u.class_id,u.phone,u.must_change_password,c.name class_name,c.section FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.role='teacher'",[]))));
+app.get('/api/teachers',auth,admin,async(req,res)=>{const{limit,offset}=pageOf(req,500,2000);res.json((await dbAll("SELECT u.id,u.username,u.name,u.class_id,u.phone,u.must_change_password,c.name class_name,c.section FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.role='teacher' ORDER BY u.name LIMIT ? OFFSET ?",[limit,offset])))});
 app.post('/api/teachers',auth,admin,async(req,res)=>{const{name,class_id,phone}=req.body;if(!name)return res.status(400).json({error:'Name required'});
  const username=await makeUsername(name,'teacher'),temporary_password=tempPassword();
  const id=(await dbRun('INSERT INTO users(username,password_hash,role,name,class_id,phone,must_change_password) VALUES(?,?,?,?,?,?,1)',[username,hash(temporary_password),'teacher',name,class_id||null,phone||''])).lastInsertRowid;
@@ -309,14 +414,14 @@ app.delete('/api/teachers/:id',auth,admin,async(req,res)=>{
  await dbRun('UPDATE attendance SET marked_by=NULL WHERE marked_by=?',[u.id]);
  await dbRun('DELETE FROM users WHERE id=?',[u.id]);
  res.json({ok:true,deleted:{id:u.id,name:u.name,username:u.username}})});
-app.get('/api/students/:id/fees',auth,studentGuard,async(req,res)=>res.json((await dbAll('SELECT * FROM fees WHERE student_id=? ORDER BY id DESC',[req.params.id]))));
+app.get('/api/students/:id/fees',auth,studentGuard,async(req,res)=>{const{limit,offset}=pageOf(req);res.json((await dbAll('SELECT * FROM fees WHERE student_id=? ORDER BY id DESC LIMIT ? OFFSET ?',[req.params.id,limit,offset])))});
 app.post('/api/fees',auth,admin,async(req,res)=>{const{student_id,month,amount,paid_amount,due_date}=req.body;res.json({id:(await dbRun('INSERT INTO fees(student_id,month,amount,paid_amount,due_date) VALUES(?,?,?,?,?)',[student_id,month,amount,paid_amount||0,due_date||''])).lastInsertRowid})});
 app.put('/api/fees/:id/pay',auth,admin,async(req,res)=>{(await dbRun('UPDATE fees SET paid_amount=? WHERE id=?',[req.body.paid_amount,req.params.id]));res.json({ok:true})});
 app.delete('/api/fees/:id',auth,admin,async(req,res)=>{
  const f=await dbGet('SELECT * FROM fees WHERE id=?',[+req.params.id]);
  if(!f)return res.status(404).json({error:'Fee record not found'});
  await dbRun('DELETE FROM fees WHERE id=?',[f.id]);res.json({ok:true,deleted:{id:f.id}})});
-app.get('/api/students/:id/attendance',auth,studentGuard,async(req,res)=>res.json((await dbAll('SELECT * FROM attendance WHERE student_id=? ORDER BY date DESC',[req.params.id]))));
+app.get('/api/students/:id/attendance',auth,studentGuard,async(req,res)=>{const{limit,offset}=pageOf(req);res.json((await dbAll('SELECT * FROM attendance WHERE student_id=? ORDER BY date DESC LIMIT ? OFFSET ?',[req.params.id,limit,offset])))});
 app.post('/api/attendance',auth,async(req,res)=>{if(req.user.role==='student')return res.status(403).json({error:'Not allowed'});const{date,records}=req.body;
  for(const r of records||[]){const st=(await dbGet('SELECT * FROM students WHERE id=?',[r.student_id]));if(!st||!(await canClass(req.user,st.class_id)))return res.status(403).json({error:'No access to a student class'});
   (await dbRun('INSERT INTO attendance(student_id,date,status,marked_by) VALUES(?,?,?,?) ON CONFLICT(student_id,date) DO UPDATE SET status=excluded.status',[r.student_id,date,r.status,req.user.id]))}res.json({ok:true})});
@@ -324,11 +429,11 @@ app.delete('/api/attendance/:id',auth,admin,async(req,res)=>{
  const a=await dbGet('SELECT * FROM attendance WHERE id=?',[+req.params.id]);
  if(!a)return res.status(404).json({error:'Attendance record not found'});
  await dbRun('DELETE FROM attendance WHERE id=?',[a.id]);res.json({ok:true,deleted:{id:a.id}})});
-app.get('/api/students/:id/marks',auth,studentGuard,async(req,res)=>res.json((await dbAll('SELECT * FROM marks WHERE student_id=? ORDER BY exam,subject',[req.params.id]))));
+app.get('/api/students/:id/marks',auth,studentGuard,async(req,res)=>{const{limit,offset}=pageOf(req);res.json((await dbAll('SELECT * FROM marks WHERE student_id=? ORDER BY exam,subject LIMIT ? OFFSET ?',[req.params.id,limit,offset])))});
 app.post('/api/marks',auth,async(req,res)=>{if(req.user.role==='student')return res.status(403).json({error:'Not allowed'});const{student_id,subject,exam,obtained,max_marks}=req.body;
  const st=(await dbGet('SELECT * FROM students WHERE id=?',[student_id]));if(!st||!(await canClass(req.user,st.class_id)))return res.status(403).json({error:'No access to this class'});
  res.json({id:(await dbRun('INSERT INTO marks(student_id,subject,exam,obtained,max_marks) VALUES(?,?,?,?,?)',[student_id,subject,exam,obtained,max_marks||100])).lastInsertRowid})});
-app.get('/api/notices',auth,async(req,res)=>res.json((await dbAll('SELECT * FROM notices ORDER BY id DESC',[]))));
+app.get('/api/notices',auth,async(req,res)=>{const{limit,offset}=pageOf(req);res.json((await dbAll('SELECT * FROM notices ORDER BY id DESC LIMIT ? OFFSET ?',[limit,offset])))});
 app.post('/api/notices',auth,async(req,res)=>{if(req.user.role==='student')return res.status(403).json({error:'Not allowed'});res.json({id:(await dbRun('INSERT INTO notices(title,body,audience,created_by) VALUES(?,?,?,?)',[req.body.title,req.body.body,req.body.audience||'all',req.user.id])).lastInsertRowid})});
 app.delete('/api/marks/:id',auth,admin,async(req,res)=>{
  const m=await dbGet('SELECT * FROM marks WHERE id=?',[+req.params.id]);
@@ -343,14 +448,23 @@ app.delete('/api/notices/:id',auth,admin,async(req,res)=>{
 // Front-page Latest Notices: public, audience 'all' only, so deleting a notice
 // in the dashboard also removes it from the landing page.
 app.get('/api/public-notices',async(req,res)=>res.json((await dbAll("SELECT id,title,body,created_at FROM notices WHERE audience='all' ORDER BY id DESC LIMIT 5",[]))));
-app.get('/api/access-requests',auth,async(req,res)=>{if(req.user.role==='admin')return res.json((await dbAll('SELECT r.*,u.name teacher_name,c.name class_name,c.section FROM access_requests r JOIN users u ON u.id=r.teacher_id JOIN classes c ON c.id=r.class_id ORDER BY r.id DESC',[])));
- if(req.user.role==='teacher')return res.json((await dbAll('SELECT r.*,c.name class_name,c.section FROM access_requests r JOIN classes c ON c.id=r.class_id WHERE teacher_id=? ORDER BY r.id DESC',[req.user.id])));res.json([])});
+app.get('/api/access-requests',auth,async(req,res)=>{const{limit,offset}=pageOf(req);if(req.user.role==='admin')return res.json((await dbAll('SELECT r.*,u.name teacher_name,c.name class_name,c.section FROM access_requests r JOIN users u ON u.id=r.teacher_id JOIN classes c ON c.id=r.class_id ORDER BY r.id DESC LIMIT ? OFFSET ?',[limit,offset])));
+ if(req.user.role==='teacher')return res.json((await dbAll('SELECT r.*,c.name class_name,c.section FROM access_requests r JOIN classes c ON c.id=r.class_id WHERE teacher_id=? ORDER BY r.id DESC LIMIT ? OFFSET ?',[req.user.id,limit,offset])));res.json([])});
 app.post('/api/access-requests',auth,async(req,res)=>{if(req.user.role!=='teacher')return res.status(403).json({error:'Teacher only'});
  res.json({id:(await dbRun('INSERT INTO access_requests(teacher_id,class_id,reason) VALUES(?,?,?)',[req.user.id,req.body.class_id,req.body.reason||''])).lastInsertRowid})});
 app.put('/api/access-requests/:id',auth,admin,async(req,res)=>{const{status,hours}=req.body;const exp=status==='approved'?new Date(Date.now()+(+hours||24)*36e5).toISOString().replace('T',' ').slice(0,19):null;
  (await dbRun('UPDATE access_requests SET status=?,expires_at=? WHERE id=?',[status,exp,req.params.id]));res.json({ok:true,expires_at:exp})});
 // Contact form (item 10): stored in outbox; emailed via CONTACT_WEBHOOK_URL if configured, else principal reads /api/contact. No secrets in code.
 const contactHits=new Map();
+// Email webhook: 10s timeout + simple circuit breaker. After 3 straight failures
+// the webhook is skipped for 5 minutes (messages stay safely 'queued' in the
+// outbox) instead of every form submit waiting on a dead endpoint.
+let hookFails=0,hookOpenUntil=0;
+async function sendWebhook(payload){if(!process.env.CONTACT_WEBHOOK_URL||Date.now()<hookOpenUntil)return false;
+ try{const r=await fetch(process.env.CONTACT_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)});
+  if(r.ok){hookFails=0;return true}throw new Error('webhook '+r.status)}
+ catch(e){if(++hookFails>=3)hookOpenUntil=Date.now()+300000;return false}}
 app.post('/api/contact',async(req,res)=>{const{name,contact,message,website}=req.body||{};
  if(website)return res.json({ok:true}); // honeypot
  if(!name||!contact||!message||String(message).length>2000)return res.status(400).json({error:'Name, contact and message required'});
@@ -359,12 +473,10 @@ app.post('/api/contact',async(req,res)=>{const{name,contact,message,website}=req
  hits.push(now);contactHits.set(req.ip,hits);
  const id=(await dbRun('INSERT INTO contact_messages(name,contact,message) VALUES(?,?,?)',[String(name).slice(0,100),String(contact).slice(0,120),String(message)])).lastInsertRowid;
  let status='queued';
- if(process.env.CONTACT_WEBHOOK_URL){try{const r=await fetch(process.env.CONTACT_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({to:CONTACT_EMAIL,subject:'SSS Inter College contact form',name,contact,message})});
-  status=r.ok?'sent':'queued';}catch(e){status='queued'}
+ if(process.env.CONTACT_WEBHOOK_URL){status=(await sendWebhook({to:CONTACT_EMAIL,subject:'SSS Inter College contact form',name,contact,message}))?'sent':'queued';
   (await dbRun('UPDATE contact_messages SET status=? WHERE id=?',[status,id]))}
  res.json({ok:true,id,status,mailto:CONTACT_EMAIL?'mailto:'+CONTACT_EMAIL+'?subject='+encodeURIComponent('SSS Inter College enquiry')+'&body='+encodeURIComponent(message):null})});
-app.get('/api/contact',auth,admin,async(req,res)=>res.json((await dbAll('SELECT * FROM contact_messages ORDER BY id DESC LIMIT 100',[]))));
+app.get('/api/contact',auth,admin,async(req,res)=>{const{limit,offset}=pageOf(req,100,500);res.json((await dbAll('SELECT * FROM contact_messages ORDER BY id DESC LIMIT ? OFFSET ?',[limit,offset])))});
 app.delete('/api/contact/:id',auth,admin,async(req,res)=>{
  const c=await dbGet('SELECT * FROM contact_messages WHERE id=?',[+req.params.id]);
  if(!c)return res.status(404).json({error:'Message not found'});
@@ -440,23 +552,21 @@ app.post('/api/admission-applications',express.json({limit:'22mb'}),async(req,re
    admEnc(Buffer.from(aadhaar)),aadhaar_masked,aadhaarCard.mime,aadhaarCard.buf.length,admEnc(aadhaarCard.buf),
    pan?admEnc(Buffer.from(pan)):null,pan_masked,panCard?panCard.mime:null,panCard?panCard.buf.length:null,panCard?admEnc(panCard.buf):null])).lastInsertRowid;
  let email_status='queued';
- if(process.env.CONTACT_WEBHOOK_URL){try{const r=await fetch(process.env.CONTACT_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({to:CONTACT_EMAIL,subject:'New Admission Application — '+appData.student_name+' ('+appData.class_applying+')',
+ if(process.env.CONTACT_WEBHOOK_URL){email_status=(await sendWebhook({to:CONTACT_EMAIL,subject:'New Admission Application — '+appData.student_name+' ('+appData.class_applying+')',
     type:'admission_application',application_id:id,...appData,aadhaar_masked,pan_masked:pan_masked||null,
     has_photo:true,has_aadhaar_card:true,has_pan_card:!!panCard,
     text:'New admission application\nStudent: '+appData.student_name+'\nClass applying for: '+appData.class_applying+
      '\nParent: '+appData.parent_name+'\nPhone: '+appData.phone+'\nEmail: '+(appData.email||'-')+
      '\nPrevious school: '+(appData.previous_school||'-')+'\nAadhaar: '+aadhaar_masked+(pan_masked?'\nPAN: '+pan_masked:'')+
      '\nPhoto/Aadhaar card'+(panCard?'/PAN card':'')+': uploaded, principal can view in Applications tab'+
-     '\nMessage: '+(appData.message||'-')})});
-  email_status=r.ok?'sent':'queued';}catch(e){email_status='queued'}
+     '\nMessage: '+(appData.message||'-')}))?'sent':'queued';
   (await dbRun('UPDATE admission_applications SET email_status=? WHERE id=?',[email_status,id]))}
  res.json({ok:true,id,email_status,email_to:CONTACT_EMAIL})});
 // Principal list: masked numbers + file metadata only, never file data/full numbers
-app.get('/api/admission-applications',auth,admin,async(req,res)=>res.json((await dbAll(
+app.get('/api/admission-applications',auth,admin,async(req,res)=>{const{limit,offset}=pageOf(req,200,1000);res.json((await dbAll(
  `SELECT id,student_name,class_applying,parent_name,phone,email,previous_school,message,email_status,created_at,
   photo_mime,photo_size,aadhaar_masked,aadhaar_mime,aadhaar_size,pan_masked,pan_mime,pan_size
-  FROM admission_applications ORDER BY id DESC LIMIT 200`,[]))));
+  FROM admission_applications ORDER BY id DESC LIMIT ? OFFSET ?`,[limit,offset])))});
 // Principal only: view/download one uploaded photo/card (decrypted on the fly)
 app.get('/api/admission-applications/:id/files/:kind',auth,admin,async(req,res)=>{
  const kinds={photo:['photo_data','photo_mime','student-photo'],aadhaar:['aadhaar_data','aadhaar_mime','aadhaar-card'],pan:['pan_data','pan_mime','pan-card']};
@@ -475,10 +585,14 @@ app.delete('/api/admission-applications/:id',auth,admin,async(req,res)=>{
  await dbRun('DELETE FROM admission_applications WHERE id=?',[a.id]);
  res.json({ok:true,deleted:{id:a.id,student_name:a.student_name}})});
 // Conversion tracking (item 7): anonymous daily aggregates only, sent by client only after analytics consent. No IP/UA/cookies stored.
+const eventHits=new Map();
 app.post('/api/events',async(req,res)=>{const{event,page:pg}=req.body||{};
  if(!/^[a-z_]{2,40}$/.test(event||''))return res.status(400).json({error:'Bad event'});
+ const now=Date.now(),hits=(eventHits.get(req.ip)||[]).filter(t=>now-t<3600000);
+ if(hits.length>=120)return res.status(429).json({error:'Too many events'});
+ hits.push(now);eventHits.set(req.ip,hits);
  await dbRun('INSERT INTO conversion_events(event,page,day,count) VALUES(?,?,?,1) ON CONFLICT(event,page,day) DO UPDATE SET count=conversion_events.count+1',[event,String(pg||'/').slice(0,80),new Date().toISOString().slice(0,10)]);res.json({ok:true})});
-app.get('/api/events',auth,admin,async(req,res)=>res.json((await dbAll('SELECT * FROM conversion_events ORDER BY day DESC,event',[]))));
+app.get('/api/events',auth,admin,async(req,res)=>{const{limit,offset}=pageOf(req);res.json((await dbAll('SELECT * FROM conversion_events ORDER BY day DESC,event LIMIT ? OFFSET ?',[limit,offset])))});
 
 // Documents (syllabus/datesheet/notice PDF or photo): stored base64 in DB so no filesystem needed.
 // Stored in DB (Postgres when DATABASE_URL set, so uploads persist; SQLite fallback on Vercel /tmp is ephemeral).
@@ -511,7 +625,7 @@ app.get('/api/documents',auth,async(req,res)=>{
  const rows=(await dbAll(`SELECT d.id,d.title,d.category,d.class_id,d.filename,d.mime,d.size,d.uploaded_by,d.created_at,
   c.name class_name,c.section,u.name uploader_name FROM documents d
   LEFT JOIN classes c ON c.id=d.class_id LEFT JOIN users u ON u.id=d.uploaded_by ORDER BY d.id DESC`,[]));
- const ok=await Promise.all(rows.map(d=>docVisible(req.user,d)));res.json(rows.filter((d,i)=>ok[i]))});
+ const ok=await Promise.all(rows.map(d=>docVisible(req.user,d)));res.json(pageSlice(req,rows.filter((d,i)=>ok[i])))});
 app.get('/api/documents/:id/download',auth,async(req,res)=>{
  const d=(await dbGet('SELECT * FROM documents WHERE id=?',[+req.params.id]));
  if(!d)return res.status(404).json({error:'Document not found'});
@@ -526,9 +640,10 @@ app.delete('/api/documents/:id',auth,async(req,res)=>{
  if(req.user.role!=='admin'&&d.uploaded_by!==req.user.id)return res.status(403).json({error:'Only principal or uploader can delete'});
  (await dbRun('DELETE FROM documents WHERE id=?',[d.id]));res.json({ok:true})});
 app.use('/api',async(req,res)=>res.status(404).json({error:'Not found'}));
-app.use('/api',(err,req,res,next)=>{console.error('API error:',err&&err.message);res.status(500).json({error:'Server error'})});
+app.use('/api',(err,req,res,next)=>{logEvent('error','api_error',{request_id:req.id,method:req.method,route:routeName(req),error:err&&err.message});res.status(500).json({error:'Server error'})});
 app.get('*',async(req,res)=>page(req,res,'404.html',404));
-if(require.main===module)ready.then(()=>app.listen(PORT,()=>console.log('SSS School App http://localhost:'+PORT+' ('+(USE_PG?'Postgres':'SQLite fallback')+')')))
- .catch(e=>{console.error('DB init failed:',e);process.exit(1)});
+if(require.main===module)ready.then(()=>app.listen(PORT,()=>logEvent('info','server_started',{port:+PORT,database:USE_PG?'postgres':'sqlite'})))
+ .catch(e=>{logEvent('error','db_init_failed',{error:e.message});process.exit(1)});
 app.dbInfo={usePg:USE_PG};app.ready=ready;
+app.metrics=()=>({samples:latencySamples.length,p95_ms:p95Latency()});
 module.exports=app;
