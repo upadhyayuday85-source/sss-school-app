@@ -206,6 +206,20 @@ body{font-size:14.5px}
 .fold-btn{font-size:15px;padding:14px 2px}
 .fold-info{font-size:14px;line-height:1.8;padding-bottom:16px}
 }
+
+/* Layout-shift guard + smooth view transitions (checklist): reserve space
+   before content/images load, stable scrollbar, gentle fade-rise on view
+   switches. All motion off under prefers-reduced-motion. */
+html{scrollbar-gutter:stable}
+#view{min-height:260px}
+#latestNoticesList{min-height:72px}
+.adm-photo{width:84px;height:100px;aspect-ratio:21/25;object-fit:cover;border-radius:8px;vertical-align:top;margin:4px 8px 4px 0;background:var(--champagne-light)}
+.hero picture{width:104px;height:104px;flex:none}
+@media(max-width:700px){.hero picture{width:76px;height:76px}}
+@keyframes view-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#landing,#loginBox,#app,#roleStep,#credStep,#changeBox{animation:view-in .28s ease both}
+.toast{animation:view-in .25s ease both}
+@media(prefers-reduced-motion:reduce){#landing,#loginBox,#app,#roleStep,#credStep,#changeBox,.toast{animation:none}}
 </style></head><body>
 <header><b>S.S.S. Inter College</b><nav aria-label="Main" style="margin:0"><a href="/" style="color:var(--champagne)">Home</a> <a href="/login" style="color:var(--champagne)">Login</a> <a href="/admission" style="color:var(--champagne)">Admission</a> <a href="/contact" style="color:var(--champagne)">Contact</a></nav><span>Daha (Baghpat)</span><button type="button" class="lang-btn" id="langToggle" onclick="toggleLang()" aria-label="हिन्दी में बदलें" aria-pressed="false">हिन्दी</button><button type="button" class="theme-btn" id="themeToggle" onclick="toggleTheme()" aria-label="Switch to dark theme" aria-pressed="false" title="Dark / light theme"><svg class="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button></header>
 <nav class="breadcrumb" aria-label="Breadcrumb"><ol id="crumbs"><li><a href="/">Home</a></li></ol></nav>
@@ -351,7 +365,24 @@ let selectedRole='';const ROLE_LABELS={admin:'Principal',teacher:'Teacher',stude
 function showLogin(){track('login_click');setMeta('login');$('landing').style.display='none';$('contactBox').style.display='none';$('admissionBox').style.display='none';$('changeBox').style.display='none';$('loginBox').style.display='block';showRoleStep();scrollTo(0,0)}
 function showRoleStep(){selectedRole='';$('roleStep').style.display='block';$('credStep').style.display='none';$('loginErr').textContent=''}
 function chooseRole(role){selectedRole=role;$('loginTitle').textContent=ROLE_LABELS[role]+' Login';$('roleStep').style.display='none';$('credStep').style.display='block';$('loginErr').textContent='';$('username').focus()}
-async function api(url,opt={}){opt.headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(opt.headers||{})};if(opt.body)opt.body=JSON.stringify(opt.body);const r=await fetch(url,opt);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error');return d}
+async function apiOnce(url,opt={}){opt.headers={'Content-Type':'application/json','X-CSRF-Token':csrf,...(opt.headers||{})};if(opt.body)opt.body=JSON.stringify(opt.body);if(!opt.signal&&window.AbortSignal&&AbortSignal.timeout)opt.signal=AbortSignal.timeout(45000);let r;try{r=await fetch(url,opt)}catch(e){throw new Error(e&&e.name==='TimeoutError'?'Network slow hai, dobara try karein':'Network error, dobara try karein')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error');return d}
+// Idempotency: every POST (except login/logout/password/events) carries an
+// Idempotency-Key. A double-tap reuses the in-flight request; a retry of the
+// same form within 60s after a network failure reuses the same key, so the
+// server replays the first result instead of creating a duplicate record.
+const pendingPosts=new Map(),failedPostKeys=new Map();
+function newIdemKey(){return window.crypto&&crypto.randomUUID?crypto.randomUUID():'k'+Date.now().toString(36)+Math.random().toString(36).slice(2,14)}
+async function api(url,opt={}){const method=(opt.method||'GET').toUpperCase();
+ if(method!=='POST'||/\/api\/(login|logout|change-password|events)$|\/reset-password$/.test(url))return apiOnce(url,opt);
+ const sig=url+' '+JSON.stringify(opt.body||{});
+ if(pendingPosts.has(sig))return pendingPosts.get(sig);
+ const failed=failedPostKeys.get(sig);
+ const key=failed&&Date.now()-failed.at<60000?failed.key:newIdemKey();
+ const promise=apiOnce(url,{...opt,headers:{...(opt.headers||{}),'Idempotency-Key':key}});
+ pendingPosts.set(sig,promise);
+ try{const d=await promise;failedPostKeys.delete(sig);return d}
+ catch(e){failedPostKeys.set(sig,{key,at:Date.now()});throw e}
+ finally{pendingPosts.delete(sig)}}
 function setBtnLoading(id,loading,label){const b=$(id);if(!b)return false;
  if(loading){if(b.disabled)return false;b.dataset.label=b.innerHTML;b.disabled=true;b.classList.add('loading');b.setAttribute('aria-busy','true');
   b.innerHTML=cometLoader()+'<span>'+label+'</span>';return true}
@@ -396,8 +427,8 @@ function slipHtml(){return credSlips.length?`<div class="slip-box"><b>Login Slip
  <button class="btn gold" onclick="printSlips()">Print Login Slips</button></div>`:''}
 function printSlips(){const w=window.open('','_blank');w.document.write('<title>Login Slips</title><h2>S.S.S. Inter College — Login Slips</h2><p>First login par password change compulsory hai.</p><table border="1" cellspacing="0" cellpadding="8"><tr><th>Name</th><th>Username</th><th>Temporary Password</th></tr>'
  +credSlips.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.username)}</td><td><b>${esc(c.temporary_password)}</b></td></tr>`).join('')+'</table>');w.document.close();w.print()}
-async function deleteRow(url,msg,after,okMsg){if(!confirm(msg))return;
- try{await api(url,{method:'DELETE'});toast(okMsg);after()}catch(e){toast(e.message,'error')}}
+async function deleteRow(url,msg,after,okMsg){if(!confirm(msg))return;const row=document.activeElement&&document.activeElement.closest?document.activeElement.closest('.row-item,tr'):null;if(row)row.style.display='none';
+ try{await api(url,{method:'DELETE'});toast(okMsg);after()}catch(e){if(row)row.style.display='';toast(e.message,'error')}}
 function deleteStudent(id){deleteRow('/api/students/'+id,'Delete this student? Their login, fees, attendance and marks will also be deleted. This cannot be undone.',students,'Student deleted')}
 function deleteTeacher(id){deleteRow('/api/teachers/'+id,'Delete this teacher? Their login will be deleted and their class will have no class teacher. This cannot be undone.',async()=>{classes=await api('/api/classes');teachers()},'Teacher deleted')}
 function deleteNotice(id){deleteRow('/api/notices/'+id,'Delete this notice? This cannot be undone.',notices,'Notice deleted')}
@@ -462,8 +493,9 @@ let accountRows=[];
 async function accounts(){accountRows=await api('/api/accounts');
  $('view').innerHTML='<h3>Accounts</h3>'+slipHtml()
  +'<p><small>All login accounts in one place. Passwords are stored securely (hashed), so the original password cannot be shown. If someone forgets it, use Reset — a new temporary password will be shown once, and they must change it at next login.</small></p>'
- +'<input id="accSearch" placeholder="Search name, username, class or phone" oninput="renderAccounts()">'
+ +'<input id="accSearch" placeholder="Search name, username, class or phone" oninput="debouncedRenderAccounts()">'
  +'<div id="accList"></div>';renderAccounts()}
+let accSearchTimer;function debouncedRenderAccounts(){clearTimeout(accSearchTimer);accSearchTimer=setTimeout(renderAccounts,200)}
 function renderAccounts(){const q=($('accSearch')?.value||'').toLowerCase();
  const rows=accountRows.filter(r=>!q||[r.name,r.username,r.role,r.class_name,r.section,r.phone,r.roll_no].join(' ').toLowerCase().includes(q));
  const roleLabel=r=>r.role==='admin'?'Principal':r.role==='teacher'?'Teacher':'Student / Parent';
@@ -483,7 +515,7 @@ async function applications(){const rows=await api('/api/admission-applications'
  Parent: ${esc(r.parent_name)}<br>Phone: <a href="tel:${esc(r.phone)}">${esc(r.phone)}</a>${r.email?'<br>Email: <a href="mailto:'+esc(r.email)+'">'+esc(r.email)+'</a>':''}
  ${r.previous_school?'<br>Previous school: '+esc(r.previous_school):''}${r.message?'<br>Message: '+esc(r.message):''}
  ${r.aadhaar_masked?'<br>Aadhaar: '+esc(r.aadhaar_masked):''}${r.pan_masked?'<br>PAN: '+esc(r.pan_masked):''}
- <br>${r.photo_mime?`<img src="/api/admission-applications/${r.id}/files/photo" alt="Student photo" style="width:84px;height:100px;object-fit:cover;border-radius:8px;vertical-align:top;margin:4px 8px 4px 0">`:''}
+ <br>${r.photo_mime?`<img class="adm-photo" loading="lazy" decoding="async" width="84" height="100" src="/api/admission-applications/${r.id}/files/photo" alt="Student photo">`:''}
  ${r.photo_mime?`<a class="btn light" href="/api/admission-applications/${r.id}/files/photo" target="_blank" rel="noopener">View Photo</a> `:''}${r.aadhaar_mime?`<a class="btn light" href="/api/admission-applications/${r.id}/files/aadhaar" target="_blank" rel="noopener">View Aadhaar Card</a> `:''}${r.pan_mime?`<a class="btn light" href="/api/admission-applications/${r.id}/files/pan" target="_blank" rel="noopener">View PAN Card</a> `:''}<button class="btn light" onclick="deleteApplication(${r.id})">Delete</button></div>`).join('')
  :emptyState('No admission applications yet.'))}
 async function teachers(){const rows=await api('/api/teachers');$('view').innerHTML='<h3>Teachers</h3>'+slipHtml()+(rows.length?'<table><tr><th>Name</th><th>Username</th><th>Class</th><th>Password</th><th></th></tr>':'')
